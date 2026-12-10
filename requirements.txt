@@ -1,0 +1,7 @@
+# Versiones exactas, probadas juntas. Para actualizar: cambia el número, corre
+# "python manage.py test" y, si todo pasa, publica.
+Django==6.0.11
+gunicorn==27.0.1
+python-dotenv==1.2.4
+dj-database-url==3.1.2
+psycopg[binary]==3.3.10

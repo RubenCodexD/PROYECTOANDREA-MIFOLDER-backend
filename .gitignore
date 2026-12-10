@@ -1,0 +1,7 @@
+# Configuración con claves (nunca se sube)
+.env
+# Entorno de Python y base local
+.venv/
+db.sqlite3
+__pycache__/
+*.pyc

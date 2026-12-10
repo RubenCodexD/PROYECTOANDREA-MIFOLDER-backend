@@ -1,0 +1,5 @@
+# Todos los archivos de texto con saltos de línea LF (igual en Windows y en el servidor).
+* text=auto eol=lf
+*.jpg binary
+*.png binary
+*.sqlite3 binary
