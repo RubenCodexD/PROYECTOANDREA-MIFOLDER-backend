@@ -19,8 +19,12 @@ class _ClaveNuevaMixin(forms.Form):
     password = forms.CharField(label='Contraseña')
     confirmar = forms.CharField(label='Repite la contraseña')
 
+    def usuario_para_validar(self):
+        """Cuenta con la que se compara la contraseña (no puede parecerse a su nombre o correo)."""
+        return getattr(self, 'usuario', None)
+
     def clean_password(self):
-        validate_password(self.cleaned_data['password'])
+        validate_password(self.cleaned_data['password'], self.usuario_para_validar())
         return self.cleaned_data['password']
 
     def clean(self):
@@ -38,6 +42,10 @@ class RegistroForm(_ClaveNuevaMixin, forms.ModelForm):
 
     def clean_email(self):
         return self.cleaned_data['email'].strip().lower()
+
+    def usuario_para_validar(self):
+        # La cuenta todavía no existe: se compara con el nombre y el correo que escribió.
+        return Usuario(email=self.cleaned_data.get('email', ''), nombre=self.cleaned_data.get('nombre', ''))
 
 
 class CuentaForm(forms.ModelForm):

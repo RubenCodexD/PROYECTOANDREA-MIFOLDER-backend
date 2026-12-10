@@ -4,7 +4,7 @@ import re
 from django.db import transaction
 from django.http import JsonResponse
 
-from ..models import Carta, Colacion, Nivel, Requisito
+from ..models import CambioGuia, Carta, Colacion, Nivel, Requisito
 from ..permisos import ErrorApi, api
 from .validar import cuerpo, fecha_real, texto
 
@@ -76,16 +76,49 @@ def catalogo_actualizar(request, clave):
         if nivel.version != version:
             raise ErrorApi('Otra persona de Kardex cambió este folder hace un momento. '
                            'Recarga la página para ver sus cambios y vuelve a hacer el tuyo.', 409)
+        antes = {r.codigo: r for r in nivel.requisitos.all()}
+        orden_antes = list(antes)
         nivel.requisitos.exclude(codigo__in=vistos).delete()
         for orden, r in enumerate(limpios):
             Requisito.objects.update_or_create(
                 nivel=nivel, codigo=str(r['id']).strip(),
                 defaults={**{k: v for k, v in Requisito.desde_pagina(r).items() if k != 'codigo'},
                           'orden': orden})
+        resumen = resumen_de_cambios(antes, orden_antes, limpios, nivel.proceso != proceso)
         nivel.proceso = proceso
         nivel.version += 1
         nivel.save()
+        if resumen:
+            CambioGuia.objects.create(usuario=request.user, nombre=request.user.nombre, nivel=nivel.clave,
+                                      version=nivel.version, resumen=resumen)
     return JsonResponse({'ok': True, 'version': nivel.version})
+
+
+def resumen_de_cambios(antes, orden_antes, nuevos, cambio_proceso):
+    """Texto corto de lo que cambió en un folder, para el historial de la guía."""
+    partes = []
+    codigos = [str(r['id']).strip() for r in nuevos]
+    agregados = [r['title'] for r in nuevos if str(r['id']).strip() not in antes]
+    quitados = [r.titulo for c, r in antes.items() if c not in codigos]
+    editados = []
+    for r in nuevos:
+        viejo = antes.get(str(r['id']).strip())
+        if not viejo:
+            continue
+        nuevo = Requisito.desde_pagina(r)
+        if any(str(getattr(viejo, k)) != str(v) for k, v in nuevo.items() if k not in ('codigo', 'fecha'))                 or viejo.fecha.isoformat() != nuevo['fecha']:
+            editados.append(r['title'])
+    if agregados:
+        partes.append('Agregó: ' + ', '.join(agregados))
+    if quitados:
+        partes.append('Quitó: ' + ', '.join(quitados))
+    if editados:
+        partes.append('Editó: ' + ', '.join(editados))
+    if [c for c in codigos if c in antes] != [c for c in orden_antes if c in codigos]:
+        partes.append('Cambió el orden')
+    if cambio_proceso:
+        partes.append('Cambió "¿Qué sigue después?"')
+    return '. '.join(partes)[:2000]
 
 
 @api('POST', login=False, limite=30)

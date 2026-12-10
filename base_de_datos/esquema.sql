@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS "django_content_type" ("id" integer NOT NULL PRIMARY 
 CREATE TABLE IF NOT EXISTS "django_migrations" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "app" varchar(255) NOT NULL, "name" varchar(255) NOT NULL, "applied" datetime NOT NULL);
 CREATE TABLE IF NOT EXISTS "django_session" ("session_key" varchar(40) NOT NULL PRIMARY KEY, "session_data" text NOT NULL, "expire_date" datetime NOT NULL);
 CREATE TABLE IF NOT EXISTS "folder_avance" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "nivel" varchar(20) NOT NULL, "marcados" text NOT NULL CHECK ((JSON_VALID("marcados") OR "marcados" IS NULL)), "no_aplica" text NOT NULL CHECK ((JSON_VALID("no_aplica") OR "no_aplica" IS NULL)), "tramite" text NOT NULL CHECK ((JSON_VALID("tramite") OR "tramite" IS NULL)), "fechas" text NOT NULL CHECK ((JSON_VALID("fechas") OR "fechas" IS NULL)), "actualizado" datetime NOT NULL, "usuario_id" bigint NOT NULL UNIQUE REFERENCES "folder_usuario" ("id") DEFERRABLE INITIALLY DEFERRED);
+CREATE TABLE IF NOT EXISTS "folder_cambioguia" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "nombre" varchar(120) NOT NULL, "nivel" varchar(20) NOT NULL, "version" integer unsigned NOT NULL CHECK ("version" >= 0), "resumen" text NOT NULL, "creado" datetime NOT NULL, "usuario_id" bigint NULL REFERENCES "folder_usuario" ("id") DEFERRABLE INITIALLY DEFERRED);
 CREATE TABLE IF NOT EXISTS "folder_carta" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "tipo" varchar(20) NOT NULL, "creado" datetime NOT NULL);
 CREATE TABLE IF NOT EXISTS "folder_colacion" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "fecha" date NULL, "texto" varchar(150) NOT NULL);
 CREATE TABLE IF NOT EXISTS "folder_nivel" ("clave" varchar(20) NOT NULL PRIMARY KEY, "proceso" text NOT NULL, "version" integer unsigned NOT NULL CHECK ("version" >= 0));
@@ -23,5 +24,6 @@ CREATE INDEX IF NOT EXISTS "auth_permission_content_type_id_2f476e4b" ON "auth_p
 CREATE UNIQUE INDEX IF NOT EXISTS "auth_permission_content_type_id_codename_01ab375a_uniq" ON "auth_permission" ("content_type_id", "codename");
 CREATE UNIQUE INDEX IF NOT EXISTS "django_content_type_app_label_model_76bd3d3b_uniq" ON "django_content_type" ("app_label", "model");
 CREATE INDEX IF NOT EXISTS "django_session_expire_date_a5c62663" ON "django_session" ("expire_date");
+CREATE INDEX IF NOT EXISTS "folder_cambioguia_usuario_id_194d355b" ON "folder_cambioguia" ("usuario_id");
 CREATE INDEX IF NOT EXISTS "folder_requisito_nivel_id_e6cc8af3" ON "folder_requisito" ("nivel_id");
 CREATE INDEX IF NOT EXISTS "folder_seguimiento_usuario_id_9a4658a0" ON "folder_seguimiento" ("usuario_id");

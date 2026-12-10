@@ -1,19 +1,22 @@
 """Pruebas automáticas de la API. Se corren con:  python manage.py test"""
 import json
+import os
 from datetime import timedelta
 
 from django.core.cache import cache
 from django.core.management import call_command
-from django.test import Client, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
-from .models import Avance, Carta, Nivel, Requisito, Seguimiento, Usuario
+from .models import Avance, CambioGuia, Carta, Nivel, Requisito, Seguimiento, Usuario
+from .permisos import ip_de
 
 
 class Base(TestCase):
     def setUp(self):
         cache.clear()
-        call_command('cargar_guia', verbosity=0)
+        with override_settings(DEBUG=True):  # en desarrollo se permite la contraseña de ejemplo
+            call_command('cargar_guia', verbosity=0)
         self.kardex = Usuario.objects.get(rol='kardex')
 
     # ---- ayudas ----
@@ -84,7 +87,8 @@ class GuiaTest(Base):
 
     def test_volver_a_cargar_no_borra_los_cambios_de_kardex(self):
         Requisito.objects.filter(codigo='azul_ci').update(titulo='Editado por Kardex')
-        call_command('cargar_guia', verbosity=0)
+        with override_settings(DEBUG=True):
+            call_command('cargar_guia', verbosity=0)
         self.assertEqual(Requisito.objects.get(codigo='azul_ci').titulo, 'Editado por Kardex')
         self.assertEqual(Usuario.objects.filter(rol='kardex').count(), 1)
 
@@ -97,6 +101,19 @@ class GuiaTest(Base):
         self.assertEqual(r['resumen']['totalCartas'], 1)
         cert = next(c for c in r['cartas'] if c['clave'] == 'cert_ts')
         self.assertEqual((cert['texto'], cert['total']), ('Calificaciones y conclusión · TS', 1))
+
+    def test_cada_cambio_de_la_guia_queda_en_el_historial(self):
+        lista = self.client.get('/api/catalogo').json()['catalog']['crema_ts']
+        nuevo = {**lista[0], 'id': 'nuevo_req', 'title': 'Requisito nuevo'}
+        lista[1]['title'] = 'Título corregido'
+        self.client.force_login(self.kardex)
+        self.guardar_folder('crema_ts', [lista[1], lista[0], nuevo])  # editó, cambió el orden, agregó, quitó
+        self.guardar_folder('crema_ts', [lista[1], lista[0], nuevo])  # sin cambios: no se anota
+        self.assertEqual(CambioGuia.objects.count(), 1)
+        cambio = self.client.get('/api/panel').json()['cambiosGuia'][0]
+        self.assertEqual((cambio['nombre'], cambio['version']), ('Personal de Kardex', 2))
+        for texto in ('Agregó: Requisito nuevo', 'Quitó:', 'Editó: Título corregido', 'Cambió el orden'):
+            self.assertIn(texto, cambio['resumen'])
 
     def test_las_cartas_tienen_limite_por_minuto(self):
         for _ in range(30):
@@ -166,6 +183,58 @@ class CuentasTest(Base):
         r = self.ingresar('kardex@mifolder.test', 'kardex2026')
         self.assertEqual(r.status_code, 429)
         self.assertIn('Demasiados intentos', r.json()['message'])
+
+    @override_settings(PROXIES_CONFIABLES=1)
+    def test_otra_persona_no_puede_bloquear_tu_ingreso(self):
+        atacante = {'HTTP_X_FORWARDED_FOR': '203.0.113.9'}
+        for _ in range(5):
+            self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'mala'}),
+                             content_type='application/json', **atacante)
+        r = self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'kardex2026'}),
+                             content_type='application/json', HTTP_X_FORWARDED_FOR='198.51.100.7')
+        self.assertEqual(r.status_code, 200)
+
+    def test_tope_de_intentos_por_correo_desde_muchas_ip(self):
+        with override_settings(PROXIES_CONFIABLES=1):
+            for i in range(30):
+                self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'mala'}),
+                                 content_type='application/json', HTTP_X_FORWARDED_FOR=f'203.0.113.{i}')
+            r = self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'kardex2026'}),
+                                 content_type='application/json', HTTP_X_FORWARDED_FOR='198.51.100.7')
+        self.assertEqual(r.status_code, 429)
+        self.assertIn('15 minutos', r.json()['message'])
+
+    def test_ip_real_detras_de_proxies(self):
+        pedido = RequestFactory().get('/', HTTP_X_FORWARDED_FOR='1.1.1.1, 9.9.9.9, 10.0.0.2', REMOTE_ADDR='10.0.0.3')
+        with override_settings(PROXIES_CONFIABLES=0):
+            self.assertEqual(ip_de(pedido), '10.0.0.3')
+        with override_settings(PROXIES_CONFIABLES=2):
+            self.assertEqual(ip_de(pedido), '9.9.9.9')  # "1.1.1.1" lo pudo inventar el visitante
+
+    def test_no_se_aceptan_contrasenas_debiles(self):
+        for clave in ('12345678', 'password', 'qwertyuiop'):
+            r = self.json('post', '/api/registro', {'nombre': 'Ana', 'email': 'ana@x.com',
+                                                    'password': clave, 'confirmar': clave})
+            self.assertEqual(r.status_code, 422, clave)
+        r = self.json('post', '/api/registro', {'nombre': 'Ana Quispe', 'email': 'anaquispe@x.com',
+                                                'password': 'anaquispe1', 'confirmar': 'anaquispe1'})
+        self.assertEqual(r.status_code, 422)  # parecida al correo
+        self.assertFalse(Usuario.objects.filter(email__startswith='ana').exists())
+
+    def test_publicado_no_se_crea_kardex_con_la_clave_de_ejemplo(self):
+        Usuario.objects.all().delete()
+        for clave in ('', 'kardex2026', '12345678'):
+            with self.subTest(clave=clave), override_settings(DEBUG=False), \
+                    self.settings(), self._env(KARDEX_PASSWORD=clave):
+                call_command('cargar_guia', verbosity=0, stderr=open(os.devnull, 'w'))
+                self.assertFalse(Usuario.objects.filter(rol='kardex').exists())
+        with override_settings(DEBUG=False), self._env(KARDEX_PASSWORD='Una-Clave-Larga-De-Kardex-2027'):
+            call_command('cargar_guia', verbosity=0)
+        self.assertTrue(Usuario.objects.filter(rol='kardex').exists())
+
+    def _env(self, **valores):
+        from unittest import mock
+        return mock.patch.dict(os.environ, valores)
 
     def test_salir_cierra_la_sesion(self):
         self.client.force_login(self.estudiante())
@@ -345,6 +414,11 @@ class DireccionesTest(Base):
     def test_la_raiz_confirma_que_el_backend_esta_vivo(self):
         self.assertEqual(self.client.get('/').json()['estado'], 'ok')
         self.assertEqual(self.client.get('/folder/azul').status_code, 404)  # la página vive en el frontend
+
+    def test_la_api_no_deja_cargar_nada_en_el_navegador(self):
+        r = self.client.get('/api/catalogo')
+        self.assertIn("default-src 'none'", r['Content-Security-Policy'])
+        self.assertEqual(r['X-Frame-Options'], 'DENY')
 
     def test_api_inexistente_responde_json(self):
         r = self.client.get('/api/no-existe')

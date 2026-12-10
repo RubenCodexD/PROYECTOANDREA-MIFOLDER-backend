@@ -8,7 +8,7 @@ from django.http import JsonResponse
 
 from .. import calculos
 from ..forms import ColacionForm, NotaForm
-from ..models import Carta, Colacion, Requisito, Seguimiento, Usuario
+from ..models import CambioGuia, Carta, Colacion, Requisito, Seguimiento, Usuario
 from ..permisos import ErrorApi, api
 from .validar import cuerpo, formulario, iso
 
@@ -107,6 +107,12 @@ def panel(request):
         # Aviso si la cuenta de Kardex todavía usa la contraseña de ejemplo.
         'claveInicial': request.user.check_password(settings.CLAVE_KARDEX_EJEMPLO),
         'colacion': _colacion_json(Colacion.actual()),
+        # Últimos cambios de la guía: quién, cuándo y qué.
+        'cambiosGuia': [
+            {'id': c.id, 'creado': iso(c.creado), 'nombre': c.nombre,
+             'nivel': NIVELES_LARGO.get(c.nivel, c.nivel), 'version': c.version, 'resumen': c.resumen}
+            for c in CambioGuia.objects.all()[:15]
+        ],
         'buscar': buscar,
         'pagina': pagina,
         'paginas': paginas,

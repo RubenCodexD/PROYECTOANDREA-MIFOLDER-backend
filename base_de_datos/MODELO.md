@@ -21,6 +21,7 @@ erDiagram
     folder_usuario ||--o| folder_avance : "tiene (0 o 1)"
     folder_usuario ||--o{ folder_seguimiento : "tiene historial"
     folder_nivel ||--o{ folder_requisito : "pide"
+    folder_usuario |o--o{ folder_cambioguia : "editó la guía"
 
     folder_usuario {
         integer id PK
@@ -154,6 +155,19 @@ Cada documento que se pide en un folder (38 al inicio).
 | `fuente` | varchar(400) | De dónde sale la información. |
 | `fecha` | date | Fecha en que se revisó la información. |
 | `verificado` | bool | Si Kardex confirmó el dato. |
+
+### `folder_cambioguia` (modelo `CambioGuia`)
+Historial de cambios de la guía. Una fila cada vez que Kardex guarda un folder con cambios.
+
+| Columna | Tipo | Reglas |
+| --- | --- | --- |
+| `id` | integer | Clave primaria. Se lista del más nuevo al más viejo. |
+| `usuario_id` | bigint | FK → `folder_usuario.id`. Si se borra la cuenta queda en NULL (el historial no se pierde). |
+| `nombre` | varchar(120) | Nombre de quien hizo el cambio (copia, por si se borra la cuenta). |
+| `nivel` | varchar(20) | Folder que cambió (`azul`, `naranja`, `crema_ts`, `crema_lic`). |
+| `version` | integer | Versión del folder después del cambio. |
+| `resumen` | text | Qué cambió: requisitos agregados, quitados, editados, orden y "¿Qué sigue después?". |
+| `creado` | datetime | Fecha y hora del cambio. |
 
 ### `folder_carta` (modelo `Carta`)
 Contador de cartas generadas. `tipo`: `cert_ts`, `cert_lic`, `res_ts`, `mod_ts`, `mod_lic`.

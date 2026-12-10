@@ -2,11 +2,20 @@
 import json
 from functools import wraps
 
+from django.conf import settings
 from django.core.cache import cache
 from django.http import JsonResponse
 
 
 def ip_de(request):
+    """IP real del visitante. Detrás de proxies (nginx, Render), cada proxy agrega a
+    X-Forwarded-For la IP de quien le habló; con PROXIES_CONFIABLES = n, la IP del visitante es
+    la n-ésima desde el final. Las de más a la izquierda las puede inventar cualquiera."""
+    n = settings.PROXIES_CONFIABLES
+    if n > 0:
+        cadena = [x.strip() for x in request.META.get('HTTP_X_FORWARDED_FOR', '').split(',') if x.strip()]
+        if len(cadena) >= n:
+            return cadena[-n]
     return request.META.get('REMOTE_ADDR', '')
 
 

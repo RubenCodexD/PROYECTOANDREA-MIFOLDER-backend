@@ -19,10 +19,15 @@ def lista(nombre):
     return [x.strip() for x in os.environ.get(nombre, '').split(',') if x.strip()]
 
 
-DEBUG = os.environ.get('DEBUG', 'true').lower() in ('1', 'true', 'si', 'yes')
-SECRET_KEY = os.environ.get('SECRET_KEY') or ('clave-solo-para-desarrollo' if DEBUG else None)
+# Modo desarrollo SOLO si se pide (DEBUG=true en .env). Si falta la variable, queda apagado:
+# así un servidor mal configurado nunca muestra errores internos a los visitantes.
+DEBUG = os.environ.get('DEBUG', 'false').lower() in ('1', 'true', 'si', 'yes')
+PRUEBAS = sys.argv[1:2] == ['test']
+SECRET_KEY = os.environ.get('SECRET_KEY') or ('clave-solo-para-desarrollo' if DEBUG or PRUEBAS else None)
 if not SECRET_KEY:
-    raise ImproperlyConfigured('Falta SECRET_KEY en el entorno (obligatoria cuando DEBUG=false).')
+    raise ImproperlyConfigured(
+        'Falta SECRET_KEY. En tu computadora copia .env.example como .env (trae DEBUG=true); '
+        'en el servidor pon una SECRET_KEY propia.')
 
 # En Render el dominio llega en RENDER_EXTERNAL_HOSTNAME.
 _render = os.environ.get('RENDER_EXTERNAL_HOSTNAME')
@@ -33,7 +38,8 @@ if DEBUG:
 # los pedidos desde ahí y nginx los reenvía aquí, así que Django debe confiar en ese origen.
 CSRF_TRUSTED_ORIGINS = lista('CSRF_TRUSTED_ORIGINS') + ([f'https://{_render}'] if _render else [])
 if DEBUG:  # el servidor de desarrollo de Vite (npm run dev) reenvía /api a Django
-    CSRF_TRUSTED_ORIGINS += ['http://localhost:5173', 'http://127.0.0.1:5173']
+    CSRF_TRUSTED_ORIGINS += ['http://localhost:5173', 'http://127.0.0.1:5173',
+                             'http://localhost:4173', 'http://127.0.0.1:4173']  # npm run preview
 
 INSTALLED_APPS = [
     'django.contrib.auth',
@@ -49,7 +55,11 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'django.middleware.csp.ContentSecurityPolicyMiddleware',
 ]
+# La API solo devuelve JSON: el navegador no debe cargar ni ejecutar nada desde sus respuestas.
+# (La política de la página está en el nginx del frontend.)
+SECURE_CSP = {'default-src': ["'none'"], 'frame-ancestors': ["'none'"]}
 
 ROOT_URLCONF = 'config.urls'
 WSGI_APPLICATION = 'config.wsgi.application'
@@ -74,18 +84,28 @@ if TURSO_DATABASE_URL and sys.argv[1:2] != ['test']:
         'CONN_MAX_AGE': 600,
     }}
 else:
-    DATABASES = {'default': dj_database_url.config(
-        default=f'sqlite:///{BASE_DIR / "db.sqlite3"}', conn_max_age=600)}
+    # Si DATABASE_URL está vacía (como en .env.example) también se usa SQLite local.
+    _url = os.environ.get('DATABASE_URL', '').strip() or f'sqlite:///{BASE_DIR / "db.sqlite3"}'
+    DATABASES = {'default': dj_database_url.parse(_url, conn_max_age=600)}
     if DATABASES['default']['ENGINE'] == 'django.db.backends.sqlite3':
         # Si dos pedidos escriben a la vez, el segundo espera su turno (hasta 20 s)
         # en lugar de fallar con "database is locked".
         DATABASES['default']['OPTIONS'] = {'transaction_mode': 'IMMEDIATE', 'timeout': 20}
 
 AUTH_USER_MODEL = 'folder.Usuario'
+# Contraseñas: mínimo 8 caracteres, distintas del nombre o correo, no de la lista de
+# contraseñas más comunes (como "password" o "12345678") y no solo números.
 AUTH_PASSWORD_VALIDATORS = [
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+     'OPTIONS': {'user_attributes': ['email', 'nombre']}},
     {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
      'OPTIONS': {'min_length': 8}},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
+# Cuántos proxies de confianza hay delante de Django (para saber la IP real del visitante en
+# los límites de intentos). 0 = usar la dirección de la conexión. Ver README ("Publicar").
+PROXIES_CONFIABLES = int(os.environ.get('PROXIES_CONFIABLES', '0') or 0)
 # Contraseña pública de ejemplo de la cuenta de Kardex: el panel avisa si todavía se usa.
 CLAVE_KARDEX_EJEMPLO = 'kardex2026'
 

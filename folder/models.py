@@ -176,3 +176,16 @@ class Colacion(models.Model):
     @classmethod
     def actual(cls):
         return cls.objects.get_or_create(pk=1)[0]
+
+
+class CambioGuia(models.Model):
+    """Historial de cambios de la guía: quién guardó qué folder, cuándo y qué cambió."""
+    usuario = models.ForeignKey(Usuario, null=True, on_delete=models.SET_NULL, related_name='cambios_guia')
+    nombre = models.CharField(max_length=120)  # se guarda aparte por si después se borra la cuenta
+    nivel = models.CharField(max_length=20)
+    version = models.PositiveIntegerField()
+    resumen = models.TextField()
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-id']

@@ -36,9 +36,13 @@ La API queda en http://127.0.0.1:8000/api/ . Para ver la página, corre también
 No hace falta instalar ninguna base de datos: usa SQLite (`db.sqlite3`) mientras no pongas
 `DATABASE_URL` o `TURSO_DATABASE_URL` en `.env`.
 
-**Cuenta de Kardex inicial:** `kardex@mifolder.test` / `kardex2026`.
-Cámbiala en `.env` (`KARDEX_EMAIL`, `KARDEX_PASSWORD`) antes de ejecutar `cargar_guia`
-en un servidor público. El panel avisa mientras se siga usando la contraseña de ejemplo.
+**Cuenta de Kardex inicial (solo en tu computadora):** `kardex@mifolder.test` / `kardex2026`.
+Publicado (`DEBUG=false`), `cargar_guia` **no** crea la cuenta si `KARDEX_PASSWORD` falta, es la de
+ejemplo o es débil: lo avisa en el registro (log) del servicio. El panel avisa mientras se siga
+usando la contraseña de ejemplo.
+
+**Importante:** `DEBUG` viene apagado si no lo pones. Por eso en tu computadora necesitas el `.env`
+(copiado de `.env.example`, que trae `DEBUG=true`).
 
 Para dar el rol `kardex` a otra cuenta ya creada:
 
@@ -89,7 +93,7 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | `POST /api/cartas` | todos | Contar una carta generada (solo el tipo). |
 | `GET` / `PUT /api/avance` | con sesión | Mi avance. |
 | `POST /api/seguimiento` | con sesión | Pausar o retomar mi trámite. |
-| `GET /api/panel?buscar=&pagina=` | Kardex | Estadísticas y seguimiento (50 por página). |
+| `GET /api/panel?buscar=&pagina=` | Kardex | Estadísticas, seguimiento (50 por página) y últimos cambios de la guía. |
 | `GET /api/panel/estudiantes/<id>` | Kardex | Ficha e historial de un estudiante. |
 | `POST /api/panel/estudiantes/<id>/notas` · `/clave` | Kardex | Nota · contraseña nueva. |
 | `PUT /api/panel/colacion` | Kardex | Fecha límite del acto de colación. |
@@ -110,7 +114,11 @@ El conector está en `config/turso/` (Python puro, sin instalar nada extra).
 3. Variables de entorno del servicio:
    - `SECRET_KEY` (obligatoria).
    - `TURSO_DATABASE_URL` y `TURSO_AUTH_TOKEN` (o `DATABASE_URL` si usas PostgreSQL).
-   - `KARDEX_EMAIL` y `KARDEX_PASSWORD`.
+   - `KARDEX_EMAIL` y `KARDEX_PASSWORD` (segura: no la de ejemplo, no solo números, 8 caracteres o más).
+   - `PROXIES_CONFIABLES`: cuántos proxies hay entre el visitante y Django, para que los límites de
+     intentos de ingreso usen la IP real de cada persona. Con el frontend de nginx en Render suelen
+     ser **2** (Render delante de nginx y Render delante del backend). Si no estás seguro, déjalo en
+     `0`: funciona igual, solo que los límites se cuentan por correo y no por persona.
    - `CSRF_TRUSTED_ORIGINS` = la dirección pública del frontend, por ejemplo
      `https://mifolder.onrender.com`.
    - `DEBUG` ya viene en `false` en la imagen.
@@ -121,7 +129,13 @@ El conector está en `config/turso/` (Python puro, sin instalar nada extra).
 ## Seguridad
 
 - Contraseñas con hash (PBKDF2), protección CSRF en toda la API y consultas seguras (ORM) contra inyección SQL.
-- Máximo 5 intentos de ingreso por minuto por correo; las cartas y los avisos de pausa también tienen límite por minuto.
+- Intentos de ingreso limitados: 5 por minuto por correo e IP, 30 cada 15 minutos por correo y 50 por
+  minuto por IP. Alguien desde otra conexión ya no puede bloquear tu ingreso con 5 intentos.
+- Contraseñas: mínimo 8 caracteres, no comunes, no solo números y no parecidas al nombre o correo.
+- `DEBUG` apagado por defecto; la cuenta de Kardex nunca se crea con la contraseña de ejemplo al publicar.
+- La API responde con `Content-Security-Policy: default-src 'none'`.
+- Historial de cambios de la guía: quién cambió qué folder y cuándo (se ve en el panel).
+- Las cartas y los avisos de pausa también tienen límite por minuto.
 - Las cuentas nuevas siempre son de estudiante; el rol `kardex` solo se asigna desde la base de datos.
 - Con `DEBUG=false` las cookies de sesión solo viajan por HTTPS.
 - El récord académico nunca llega a este servidor: se lee en el navegador.

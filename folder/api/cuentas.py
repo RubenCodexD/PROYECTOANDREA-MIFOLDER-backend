@@ -8,7 +8,17 @@ from ..models import Seguimiento, Usuario
 from ..permisos import ErrorApi, anotar_intento, api, intentos_agotados, ip_de
 from .validar import cuerpo, formulario, iso
 
-MAX_INTENTOS_INGRESO = 5  # por minuto, por correo y dirección IP
+# Límites de intentos fallidos de ingreso:
+# - 5 por minuto para un correo desde una misma IP (el caso normal: alguien adivinando).
+# - 30 cada 15 minutos para un correo desde cualquier IP (por si usan muchas IP).
+# - 50 por minuto desde una misma IP con cualquier correo (probar muchas cuentas).
+# Así, alguien desde otra IP ya no puede bloquear el ingreso de una persona con 5 intentos.
+LIMITES_INGRESO = [
+    ('login:{email}|{ip}', 5, 60, 'Demasiados intentos. Espera un minuto.'),
+    ('login-correo:{email}', 30, 15 * 60,
+     'Demasiados intentos con este correo. Espera 15 minutos o pide a Kardex una contraseña nueva.'),
+    ('login-ip:{ip}', 50, 60, 'Demasiados intentos desde esta conexión. Espera un minuto.'),
+]
 
 
 def usuario_json(u):
@@ -39,12 +49,15 @@ def sesion(request):
         return JsonResponse({'ok': True})
 
     datos = formulario(IngresoForm(cuerpo(request)))
-    llave = f'login:{datos["email"]}|{ip_de(request)}'
-    if intentos_agotados(llave, MAX_INTENTOS_INGRESO):
-        raise ErrorApi('Demasiados intentos. Espera un minuto.', 429)
+    limites = [(llave.format(email=datos['email'], ip=ip_de(request)), maximo, segundos, mensaje)
+               for llave, maximo, segundos, mensaje in LIMITES_INGRESO]
+    for llave, maximo, _, mensaje in limites:
+        if intentos_agotados(llave, maximo):
+            raise ErrorApi(mensaje, 429)
     usuario = authenticate(request, email=datos['email'], password=datos['password'])
     if usuario is None:
-        anotar_intento(llave)
+        for llave, _, segundos, _ in limites:
+            anotar_intento(llave, segundos)
         raise ErrorApi('Correo o contraseña incorrectos.', 400)
     login(request, usuario)
     request.session.set_expiry(60 * 60 * 24 * 30 if datos['recordar'] else None)
