@@ -71,10 +71,11 @@ TEMPLATES = [{
     'OPTIONS': {'context_processors': ['django.template.context_processors.request']},
 }]
 
-# SQLite por defecto (db.sqlite3, sin instalar nada).
-# Con TURSO_DATABASE_URL se usa Turso (la misma base SQLite, pero en la nube).
-# Con DATABASE_URL se usa otra base (por ejemplo, PostgreSQL).
-# "manage.py test" siempre usa SQLite local: las pruebas nunca tocan Turso.
+# Base de datos:
+# - DATABASE_URL=mysql://usuario:clave@host:3306/mi_folder  -> MySQL (la base oficial publicada).
+# - Sin DATABASE_URL -> SQLite local (db.sqlite3), para programar sin instalar nada.
+# - TURSO_DATABASE_URL -> Turso (SQLite en la nube), la opción del proyecto original.
+# "manage.py test" siempre usa SQLite local: las pruebas nunca tocan la base real.
 TURSO_DATABASE_URL = os.environ.get('TURSO_DATABASE_URL', '').strip()
 if TURSO_DATABASE_URL and sys.argv[1:2] != ['test']:
     DATABASES = {'default': {
@@ -85,9 +86,20 @@ if TURSO_DATABASE_URL and sys.argv[1:2] != ['test']:
     }}
 else:
     # Si DATABASE_URL está vacía (como en .env.example) también se usa SQLite local.
-    _url = os.environ.get('DATABASE_URL', '').strip() or f'sqlite:///{BASE_DIR / "db.sqlite3"}'
-    DATABASES = {'default': dj_database_url.parse(_url, conn_max_age=600)}
-    if DATABASES['default']['ENGINE'] == 'django.db.backends.sqlite3':
+    _url = '' if PRUEBAS else os.environ.get('DATABASE_URL', '').strip()
+    DATABASES = {'default': dj_database_url.parse(_url or f'sqlite:///{BASE_DIR / "db.sqlite3"}',
+                                                  conn_max_age=600, conn_health_checks=True)}
+    if DATABASES['default']['ENGINE'] == 'django.db.backends.mysql':
+        # utf8mb4: tildes, ñ y emojis. Modo estricto: MySQL rechaza datos que no caben en vez
+        # de recortarlos en silencio.
+        DATABASES['default']['OPTIONS'] = {
+            'charset': 'utf8mb4',
+            'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
+        }
+        if os.environ.get('MYSQL_SSL', '').strip().lower() == 'true':
+            # Si la base está en otro servidor (en la nube), la conexión va cifrada.
+            DATABASES['default']['OPTIONS']['ssl_mode'] = 'REQUIRED'
+    elif DATABASES['default']['ENGINE'] == 'django.db.backends.sqlite3':
         # Si dos pedidos escriben a la vez, el segundo espera su turno (hasta 20 s)
         # en lugar de fallar con "database is locked".
         DATABASES['default']['OPTIONS'] = {'transaction_mode': 'IMMEDIATE', 'timeout': 20}

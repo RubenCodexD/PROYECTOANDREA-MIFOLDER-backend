@@ -18,6 +18,12 @@ NIVELES_LARGO = {'azul': 'Azul · Técnico Superior', 'naranja': 'Naranja · Lic
 POR_PAGINA = 50
 
 
+def clave_temporal():
+    """Contraseña fácil de dictar, por ejemplo folder-4821k7p. Se muestra una sola vez."""
+    alfabeto = string.ascii_lowercase + string.digits
+    return f'folder-{secrets.randbelow(9000) + 1000}' + ''.join(secrets.choice(alfabeto) for _ in range(3))
+
+
 def _requisitos():
     todos = list(Requisito.objects.all())
     por_nivel = {}
@@ -58,7 +64,7 @@ def fila_json(f, nombres=NIVELES_CORTO):
     }
 
 
-@api('GET', kardex=True)
+@api('GET', permiso='ver_panel')
 def panel(request):
     todos, por_nivel, indice = _requisitos()
     estudiantes = (Usuario.objects.filter(rol='estudiante')
@@ -104,8 +110,9 @@ def panel(request):
         'etapas': [{'clave': k, 'texto': NIVELES_LARGO[k], 'total': etapas[k]} for k in NIVELES_LARGO],
         'motivos': [{'clave': k, 'texto': t, 'total': motivos[k]} for k, t in Seguimiento.MOTIVOS.items()],
         'cartas': [{'clave': k, 'texto': t, 'total': cartas.get(k, 0)} for k, t in Carta.TIPOS.items()],
-        # Aviso si la cuenta de Kardex todavía usa la contraseña de ejemplo.
-        'claveInicial': request.user.check_password(settings.CLAVE_KARDEX_EJEMPLO),
+        # Aviso si la cuenta todavía usa la contraseña de ejemplo o la que le dio el técnico.
+        'claveInicial': (request.user.debe_cambiar_clave
+                         or request.user.check_password(settings.CLAVE_KARDEX_EJEMPLO)),
         'colacion': _colacion_json(Colacion.actual()),
         # Últimos cambios de la guía: quién, cuándo y qué.
         'cambiosGuia': [
@@ -121,7 +128,7 @@ def panel(request):
     })
 
 
-@api('GET', kardex=True)
+@api('GET', permiso='ver_panel')
 def estudiante(request, pk):
     u = _estudiante(pk)
     _, por_nivel, indice = _requisitos()
@@ -131,34 +138,35 @@ def estudiante(request, pk):
                        'registroUniversitario': u.registro_universitario, 'creado': iso(u.creado)},
         'fila': fila_json(fila, NIVELES_LARGO),
         'historial': [
-            {'id': s.id, 'creado': iso(s.creado), 'autor': s.autor, 'texto': s.texto(), 'detalle': s.detalle}
+            {'id': s.id, 'creado': iso(s.creado), 'autor': s.autor, 'autorNombre': s.autor_nombre or None,
+             'texto': s.texto(), 'detalle': s.detalle}
             for s in u.seguimientos.all()
         ],
     })
 
 
-@api('POST', kardex=True)
+@api('POST', permiso='notas')
 def nota(request, pk):
     u = _estudiante(pk)
     datos = formulario(NotaForm(cuerpo(request)))
-    Seguimiento.objects.create(usuario=u, autor='kardex', motivo=Seguimiento.NOTA, detalle=datos['detalle'])
+    Seguimiento.objects.create(usuario=u, autor='kardex', autor_nombre=request.user.nombre,
+                               motivo=Seguimiento.NOTA, detalle=datos['detalle'])
     return JsonResponse({'ok': True}, status=201)
 
 
-@api('POST', kardex=True)
+@api('POST', permiso='claves')
 def nueva_clave(request, pk):
     """El estudiante olvidó su contraseña: Kardex le da una nueva (se muestra una sola vez)."""
     u = _estudiante(pk)
-    alfabeto = string.ascii_lowercase + string.digits
-    clave = f'folder-{secrets.randbelow(9000) + 1000}' + ''.join(secrets.choice(alfabeto) for _ in range(3))
+    clave = clave_temporal()
     u.set_password(clave)
     u.save()
-    Seguimiento.objects.create(usuario=u, autor='kardex', motivo=Seguimiento.NOTA,
-                               detalle='Kardex le dio una contraseña nueva.')
+    Seguimiento.objects.create(usuario=u, autor='kardex', autor_nombre=request.user.nombre,
+                               motivo=Seguimiento.NOTA, detalle='Kardex le dio una contraseña nueva.')
     return JsonResponse({'clave': clave})
 
 
-@api('PUT', kardex=True)
+@api('PUT', permiso='colacion')
 def colacion(request):
     datos = cuerpo(request)
     form = ColacionForm({'fecha': str(datos.get('fecha') or ''), 'texto': str(datos.get('texto') or '')})

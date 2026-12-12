@@ -16,11 +16,53 @@ class UsuarioManager(BaseUserManager):
 
 class Usuario(AbstractBaseUser):
     """Cuenta de estudiante o de personal de Kardex. Se ingresa con el correo."""
+    # Roles:
+    # - "estudiante": toda cuenta creada desde la página de registro.
+    # - "kardex": Técnico Académico de Kardex. Puede todo y es quien da permisos al resto del
+    #   personal. Solo se asigna desde la base de datos (o con "manage.py cargar_guia").
+    # - "auxiliar", "consultor", "becario": personal que crea el técnico desde el panel, con los
+    #   permisos que él o ella le marque.
+    TECNICO = 'kardex'
+    CARGOS = {
+        'kardex': 'Técnico Kardex Académico Universitario',
+        'auxiliar': 'Auxiliar de Kardex',
+        'consultor': 'Consultor(a) de Kardex',
+        'becario': 'Becario(a) de Kardex',
+    }
+    # Cargos que salen en el pie de todas las páginas ("Kardex: ..."). Los becarios no salen.
+    CARGOS_EN_PIE = ['kardex', 'consultor', 'auxiliar']
+    # Lo que el técnico puede permitir a cada persona del personal.
+    PERMISOS = {
+        'ver_panel': 'Ver el panel: estadísticas, lista de estudiantes y su historial',
+        'notas': 'Escribir notas en el historial de un estudiante',
+        'claves': 'Dar una contraseña nueva a un estudiante',
+        'guia': 'Editar la guía de requisitos',
+        'colacion': 'Cambiar la fecha del acto de colación',
+        'recepcion': 'Recepción de folders: registrar al estudiante y revisar con checks lo que entrega',
+        'informes': 'Informes técnicos TUS: llenar el informe leyendo el récord del estudiante',
+        'documentos': 'Actas y memorándums de defensa: subir el Excel y generar los Word',
+    }
+    # Estos permisos están dentro del panel de estudiantes: necesitan "ver_panel".
+    DENTRO_DEL_PANEL = {'notas', 'claves', 'colacion'}
+    # Permisos que se marcan solos al crear a alguien de cada cargo (el técnico los puede cambiar).
+    PERMISOS_INICIALES = {
+        'auxiliar': ['ver_panel', 'notas', 'claves', 'recepcion'],
+        'consultor': ['documentos'],
+        'becario': ['informes'],
+    }
+
     email = models.EmailField('Correo', max_length=160, unique=True)
     nombre = models.CharField('Nombres y apellidos', max_length=120)
     registro_universitario = models.CharField('Registro universitario', max_length=40, blank=True)
-    # "estudiante" (por defecto) o "kardex". El rol kardex solo se asigna desde la base de datos.
     rol = models.CharField(max_length=20, default='estudiante')
+    # Lista de claves de PERMISOS. Solo cuenta para auxiliar, consultor y becario.
+    permisos = models.JSONField(default=list, blank=True)
+    # False = cuenta desactivada por el técnico: no puede ingresar y se cierra su sesión.
+    is_active = models.BooleanField('Activa', default=True)
+    # Cómo se escribe su cargo en el pie de página, por ejemplo "Consultora Kardex". Vacío = el de CARGOS.
+    cargo_texto = models.CharField('Cargo (como sale en el pie)', max_length=80, blank=True)
+    # True cuando el técnico le dio una contraseña: se le pide cambiarla en "Mi cuenta".
+    debe_cambiar_clave = models.BooleanField(default=False)
     creado = models.DateTimeField(auto_now_add=True)
 
     USERNAME_FIELD = 'email'
@@ -32,11 +74,42 @@ class Usuario(AbstractBaseUser):
 
     @property
     def es_kardex(self):
-        return self.rol == 'kardex'
+        """Técnico Académico de Kardex (la cuenta principal)."""
+        return self.rol == self.TECNICO
+
+    @property
+    def es_personal(self):
+        return self.rol in self.CARGOS
+
+    @property
+    def cargo(self):
+        return (self.cargo_texto or self.CARGOS.get(self.rol)) if self.es_personal else None
+
+    def permisos_efectivos(self):
+        """Lo que esta cuenta puede hacer en el panel."""
+        if self.es_kardex:
+            return list(self.PERMISOS)
+        if not self.es_personal or not self.is_active:
+            return []
+        return [p for p in self.PERMISOS if p in (self.permisos or [])]
+
+    def tiene(self, permiso):
+        return permiso in self.permisos_efectivos()
+
+    @classmethod
+    def limpiar_permisos(cls, permisos):
+        """Deja solo permisos conocidos, en orden. Notas, contraseñas y colación incluyen "ver_panel"."""
+        elegidos = {p for p in permisos if p in cls.PERMISOS}
+        if elegidos & cls.DENTRO_DEL_PANEL:
+            elegidos.add('ver_panel')
+        return [p for p in cls.PERMISOS if p in elegidos]
 
     @property
     def primer_nombre(self):
-        return self.nombre.split(' ')[0]
+        """Primer nombre sin títulos: "Lic. Natalia Tusco" → "Natalia"."""
+        palabras = self.nombre.split()
+        nombres = [p for p in palabras if not p.endswith('.') and p.lower() not in {'lic', 'ing', 'msc', 'dr', 'dra', 'univ'}]
+        return (nombres or palabras or [''])[0]
 
     def mi_avance(self):
         """El avance del estudiante, o None si todavía no guardó nada."""
@@ -155,6 +228,8 @@ class Seguimiento(models.Model):
 
     usuario = models.ForeignKey(Usuario, on_delete=models.CASCADE, related_name='seguimientos')
     autor = models.CharField(max_length=12)  # "estudiante" o "kardex"
+    # Quién del personal escribió la nota (se guarda el nombre por si después se borra la cuenta).
+    autor_nombre = models.CharField(max_length=120, blank=True)
     motivo = models.CharField(max_length=20)
     detalle = models.TextField(blank=True)
     creado = models.DateTimeField(auto_now_add=True)
@@ -189,3 +264,56 @@ class CambioGuia(models.Model):
 
     class Meta:
         ordering = ['-id']
+
+
+class CambioPersonal(models.Model):
+    """Historial del personal: quién creó cada cuenta, le cambió permisos o la desactivó."""
+    usuario = models.ForeignKey(Usuario, null=True, on_delete=models.SET_NULL, related_name='cambios_hechos')
+    nombre = models.CharField(max_length=120)  # quién hizo el cambio (el técnico)
+    persona = models.ForeignKey(Usuario, null=True, on_delete=models.SET_NULL, related_name='cambios_recibidos')
+    persona_nombre = models.CharField(max_length=120)
+    resumen = models.TextField()
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-id']
+
+
+class Recepcion(models.Model):
+    """Recepción de un folder en Kardex: quién lo entregó, a qué hora, de qué tipo y qué documentos
+    se revisaron con check. La registra el auxiliar de Kardex; el técnico ve todas."""
+    TIPOS = {
+        'azul': 'Técnico Superior',
+        'naranja': 'Licenciatura',
+        'crema_ts': 'Modalidad de graduación · Técnico Superior',
+        'crema_lic': 'Modalidad de graduación · Licenciatura',
+    }
+    EXPEDIDOS = ['LP', 'OR', 'CB', 'SC', 'PT', 'CH', 'TJ', 'BN', 'PD']
+
+    nombre = models.CharField('Apellidos y nombres', max_length=160)
+    ci = models.CharField('C.I.', max_length=20)
+    expedido = models.CharField(max_length=4)
+    ru = models.CharField('R.U.', max_length=20)
+    tipo = models.CharField(max_length=20)  # clave de TIPOS (= el folder de la guía)
+    # Lista de documentos revisados: [{"codigo", "titulo", "estado": "entregado|no_aplica|falta"}].
+    # Se guarda el título también, por si después cambia la guía.
+    documentos = models.JSONField(default=list, blank=True)
+    observaciones = models.TextField(blank=True)
+    recibido = models.DateTimeField('Hora de recepción')
+    completo_desde = models.DateTimeField(null=True, blank=True)  # cuando quedó todo revisado
+    registrado_por = models.ForeignKey(Usuario, null=True, on_delete=models.SET_NULL, related_name='recepciones')
+    registrado_nombre = models.CharField(max_length=120)
+    revisado_nombre = models.CharField(max_length=120, blank=True)  # quién hizo el último cambio
+    actualizado = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-recibido', '-id']
+        indexes = [models.Index(fields=['ru']), models.Index(fields=['ci'])]
+
+    @property
+    def faltan(self):
+        return sum(1 for d in self.documentos if d.get('estado') == 'falta')
+
+    @property
+    def completo(self):
+        return bool(self.documentos) and self.faltan == 0

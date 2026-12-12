@@ -73,6 +73,21 @@ class CambioClaveForm(_ClaveNuevaMixin):
         return datos
 
 
+class PersonaForm(forms.Form):
+    """Datos de una cuenta del personal que crea el técnico."""
+    nombre = forms.CharField(label='Nombres y apellidos', max_length=120)
+    email = forms.EmailField(label='Correo', max_length=160)
+
+    def clean_nombre(self):
+        nombre = ' '.join(self.cleaned_data['nombre'].split())
+        if len(nombre) < 3:
+            raise forms.ValidationError('Escribe el nombre completo.')
+        return nombre
+
+    def clean_email(self):
+        return self.cleaned_data['email'].strip().lower()
+
+
 class NotaForm(forms.Form):
     detalle = forms.CharField(label='Nota', max_length=1000)
 

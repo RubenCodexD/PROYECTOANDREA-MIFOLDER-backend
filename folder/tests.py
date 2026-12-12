@@ -8,7 +8,7 @@ from django.core.management import call_command
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
-from .models import Avance, CambioGuia, Carta, Nivel, Requisito, Seguimiento, Usuario
+from .models import Avance, CambioGuia, CambioPersonal, Carta, Nivel, Recepcion, Requisito, Seguimiento, Usuario
 from .permisos import ip_de
 
 
@@ -111,7 +111,7 @@ class GuiaTest(Base):
         self.guardar_folder('crema_ts', [lista[1], lista[0], nuevo])  # sin cambios: no se anota
         self.assertEqual(CambioGuia.objects.count(), 1)
         cambio = self.client.get('/api/panel').json()['cambiosGuia'][0]
-        self.assertEqual((cambio['nombre'], cambio['version']), ('Personal de Kardex', 2))
+        self.assertEqual((cambio['nombre'], cambio['version']), (self.kardex.nombre, 2))
         for texto in ('Agregó: Requisito nuevo', 'Quitó:', 'Editó: Título corregido', 'Cambió el orden'):
             self.assertIn(texto, cambio['resumen'])
 
@@ -408,6 +408,286 @@ class PanelTest(Base):
         p2 = self.client.get('/api/panel?pagina=2').json()
         self.assertEqual((p2['pagina'], p2['paginas'], len(p2['filas'])), (2, 2, 12))
         self.assertEqual(self.client.get('/api/panel?pagina=xx').json()['pagina'], 1)
+
+
+class PersonalTest(Base):
+    """El técnico crea al auxiliar, consultor(a) y becarios y decide qué puede hacer cada uno."""
+
+    def crear(self, rol='auxiliar', permisos=None, email='aux@kardex.test', nombre='Ana Auxiliar'):
+        self.client.force_login(self.kardex)
+        datos = {'nombre': nombre, 'email': email, 'rol': rol}
+        if permisos is not None:
+            datos['permisos'] = permisos
+        r = self.json('post', '/api/personal', datos)
+        self.client.logout()
+        return r
+
+    def test_el_tecnico_crea_al_personal_con_permisos_iniciales(self):
+        r = self.crear('auxiliar')
+        self.assertEqual(r.status_code, 201)
+        self.assertRegex(r.json()['clave'], r'^folder-\d{4}[a-z0-9]{3}$')
+        aux = Usuario.objects.get(email='aux@kardex.test')
+        self.assertEqual(aux.rol, 'auxiliar')
+        self.assertEqual(aux.permisos, ['ver_panel', 'notas', 'claves', 'recepcion'])
+        self.assertTrue(aux.debe_cambiar_clave)
+        self.assertEqual(self.crear('consultor', email='c@kardex.test').json()['persona']['permisos'], ['documentos'])
+        b = self.crear('becario', email='b@kardex.test').json()['persona']
+        self.assertEqual((b['cargo'], b['permisos']), ('Becario(a) de Kardex', ['informes']))
+        # Queda en el historial y la persona puede ingresar con la contraseña que se le dio.
+        self.assertIn('Auxiliar de Kardex', CambioPersonal.objects.last().resumen)
+        self.assertEqual(self.ingresar('aux@kardex.test', r.json()['clave']).json()['usuario']['cargo'],
+                         'Auxiliar de Kardex')
+
+    def test_solo_el_tecnico_maneja_al_personal(self):
+        self.crear('auxiliar', ['ver_panel', 'notas', 'claves', 'guia', 'colacion'])
+        aux = Usuario.objects.get(email='aux@kardex.test')
+        est = self.estudiante()
+        for quien in (aux, est):
+            self.client.force_login(quien)
+            self.assertEqual(self.client.get('/api/personal').status_code, 403)
+            self.assertEqual(self.json('post', '/api/personal',
+                                       {'nombre': 'Otro', 'email': 'o@x.com', 'rol': 'auxiliar'}).status_code, 403)
+            self.assertEqual(self.json('patch', f'/api/personal/{aux.pk}', {'activo': False}).status_code, 403)
+        self.client.logout()
+        self.assertEqual(self.client.get('/api/personal').status_code, 401)
+
+    def test_no_se_puede_crear_otro_tecnico_ni_tocar_su_cuenta(self):
+        self.client.force_login(self.kardex)
+        r = self.json('post', '/api/personal', {'nombre': 'Falso Técnico', 'email': 'f@x.com', 'rol': 'kardex'})
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(self.json('patch', f'/api/personal/{self.kardex.pk}', {'activo': False}).status_code, 404)
+        est = self.estudiante()
+        self.assertEqual(self.json('patch', f'/api/personal/{est.pk}', {'rol': 'auxiliar'}).status_code, 404)
+        self.crear('becario', email='b@kardex.test')
+        self.client.force_login(self.kardex)
+        b = Usuario.objects.get(email='b@kardex.test')
+        self.assertEqual(self.json('patch', f'/api/personal/{b.pk}', {'rol': 'kardex'}).status_code, 422)
+        self.assertEqual(self.json('patch', f'/api/personal/{b.pk}', {'permisos': ['todo']}).status_code, 422)
+        self.assertEqual(Usuario.objects.filter(rol='kardex').count(), 1)
+
+    def test_correo_repetido_y_datos_invalidos(self):
+        self.estudiante(email='ya@x.com')
+        self.client.force_login(self.kardex)
+        self.assertEqual(self.json('post', '/api/personal',
+                                   {'nombre': 'Ana', 'email': 'YA@x.com', 'rol': 'auxiliar'}).status_code, 409)
+        r = self.json('post', '/api/personal', {'nombre': '', 'email': 'no-es-correo', 'rol': 'auxiliar'})
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(len(r.json()['errores']), 2)
+
+    def test_cada_permiso_abre_solo_lo_suyo(self):
+        self.crear('becario', [], email='b@kardex.test')
+        b = Usuario.objects.get(email='b@kardex.test')
+        est = self.estudiante()
+        self.client.force_login(b)
+        # Sin permisos: nada del panel.
+        self.assertEqual(self.client.get('/api/panel').status_code, 403)
+        # Solo ver: entra al panel pero no anota, no da claves, no edita la guía ni la colación.
+        b.permisos = ['ver_panel']
+        b.save()
+        self.assertEqual(self.client.get('/api/panel').status_code, 200)
+        self.assertEqual(self.client.get(f'/api/panel/estudiantes/{est.pk}').status_code, 200)
+        self.assertEqual(self.json('post', f'/api/panel/estudiantes/{est.pk}/notas', {'detalle': 'x'}).status_code, 403)
+        self.assertEqual(self.client.post(f'/api/panel/estudiantes/{est.pk}/clave').status_code, 403)
+        self.assertEqual(self.json('put', '/api/panel/colacion', {'fecha': '2027-01-10'}).status_code, 403)
+        lista = self.client.get('/api/catalogo').json()['catalog']['azul']
+        self.assertEqual(self.guardar_folder('azul', lista).status_code, 403)
+        # Con notas: la nota queda con su nombre.
+        b.permisos = ['ver_panel', 'notas']
+        b.save()
+        self.assertEqual(self.json('post', f'/api/panel/estudiantes/{est.pk}/notas', {'detalle': 'Llamar'}).status_code, 201)
+        historial = self.client.get(f'/api/panel/estudiantes/{est.pk}').json()['historial']
+        self.assertEqual(historial[0]['autorNombre'], 'Ana Auxiliar')
+        # Con guía y colación.
+        b.permisos = ['ver_panel', 'guia', 'colacion']
+        b.save()
+        self.assertEqual(self.guardar_folder('azul', lista).status_code, 200)
+        self.assertEqual(self.json('put', '/api/panel/colacion', {'fecha': '2027-01-10'}).status_code, 200)
+        self.assertEqual(CambioGuia.objects.first().nombre, 'Ana Auxiliar')
+
+    def test_las_herramientas_no_necesitan_el_panel_de_estudiantes(self):
+        self.crear('becario', email='b@kardex.test')
+        b = Usuario.objects.get(email='b@kardex.test')
+        self.client.force_login(b)
+        self.assertEqual(self.client.get('/api/panel').status_code, 403)
+        self.assertEqual(self.client.get('/api/recepciones').status_code, 403)
+        self.client.force_login(self.kardex)
+        r = self.json('patch', f'/api/personal/{b.pk}', {'permisos': ['informes', 'documentos', 'recepcion']})
+        self.assertEqual(r.json()['persona']['permisos'], ['recepcion', 'informes', 'documentos'])
+        r = self.json('patch', f'/api/personal/{b.pk}', {'permisos': ['colacion']})
+        self.assertEqual(r.json()['persona']['permisos'], ['ver_panel', 'colacion'])
+
+    def test_el_pie_muestra_al_personal_activo_de_esta_gestion(self):
+        self.kardex.nombre = 'Lic. Natalia Natividad Tusco Cruz'
+        self.kardex.save()
+        self.crear('auxiliar', email='a@kardex.test', nombre='Sc. Lic. Miguel Angel Guarachi')
+        self.crear('consultor', email='c@kardex.test', nombre='Marina Gonzales Valencia')
+        self.crear('becario', email='b@kardex.test', nombre='Becario Uno')
+        c = Usuario.objects.get(email='c@kardex.test')
+        self.client.force_login(self.kardex)
+        self.json('patch', f'/api/personal/{c.pk}', {'cargoTexto': 'Consultora Kardex'})
+        self.client.logout()
+        pie = self.client.get('/api/creditos').json()['kardex']
+        self.assertEqual([(p['cargo'], p['nombre']) for p in pie], [
+            ('Técnico Kardex Académico Universitario', 'Lic. Natalia Natividad Tusco Cruz'),
+            ('Consultora Kardex', 'Marina Gonzales Valencia'),
+            ('Auxiliar de Kardex', 'Sc. Lic. Miguel Angel Guarachi'),
+        ])
+        c.is_active = False
+        c.save()
+        self.assertEqual(len(self.client.get('/api/creditos').json()['kardex']), 2)
+
+    def test_el_tecnico_entrega_el_cargo_en_el_cambio_de_gestion(self):
+        self.crear('auxiliar', email='nuevo@kardex.test', nombre='Nuevo Técnico')
+        nuevo = Usuario.objects.get(email='nuevo@kardex.test')
+        self.client.force_login(self.kardex)
+        self.assertEqual(self.json('post', '/api/personal/entregar-cargo',
+                                   {'persona': nuevo.pk, 'clave': 'mal'}).status_code, 400)
+        r = self.json('post', '/api/personal/entregar-cargo', {'persona': nuevo.pk, 'clave': 'kardex2026'})
+        self.assertEqual(r.status_code, 200)
+        nuevo.refresh_from_db()
+        self.kardex.refresh_from_db()
+        self.assertEqual((nuevo.rol, nuevo.es_kardex), ('kardex', True))
+        self.assertFalse(self.kardex.is_active)
+        self.assertEqual(self.client.get('/api/personal').status_code, 401)  # su sesión se cerró
+        self.assertIn('le entregó el cargo', CambioPersonal.objects.first().resumen)
+
+    def test_nombrar_tecnico_desde_el_servidor(self):
+        from io import StringIO
+        salida = StringIO()
+        call_command('nombrar_tecnico', 'otra@kardex.test', nombre='Lic. Otra Persona', stdout=salida)
+        otra = Usuario.objects.get(email='otra@kardex.test')
+        self.assertTrue(otra.es_kardex and otra.debe_cambiar_clave)
+        self.assertIn('Contraseña temporal', salida.getvalue())
+        self.kardex.refresh_from_db()
+        self.assertFalse(self.kardex.is_active)
+
+    def test_el_tecnico_cambia_permisos_y_cualquier_permiso_incluye_ver(self):
+        self.crear('consultor', email='c@kardex.test')
+        c = Usuario.objects.get(email='c@kardex.test')
+        self.client.force_login(self.kardex)
+        r = self.json('patch', f'/api/personal/{c.pk}', {'permisos': ['notas'], 'rol': 'auxiliar', 'nombre': '  Carla   Q. '})
+        self.assertEqual(r.status_code, 200)
+        c.refresh_from_db()
+        self.assertEqual(c.permisos, ['ver_panel', 'notas'])
+        self.assertEqual((c.rol, c.nombre), ('auxiliar', 'Carla Q.'))
+        self.assertIn('Cambió el cargo', CambioPersonal.objects.first().resumen)
+        lista = self.client.get('/api/personal').json()
+        self.assertEqual(lista['personas'][0]['esTecnico'], True)
+        self.assertEqual([x['clave'] for x in lista['cargos']], ['auxiliar', 'consultor', 'becario'])
+
+    def test_una_cuenta_desactivada_no_ingresa_y_pierde_su_sesion(self):
+        clave = self.crear('auxiliar').json()['clave']
+        aux = Usuario.objects.get(email='aux@kardex.test')
+        otro = Client()
+        self.assertEqual(self.ingresar('aux@kardex.test', clave).status_code, 200)
+        self.json('post', '/api/sesion', {'email': 'aux@kardex.test', 'password': clave}, cliente=otro)
+        self.assertEqual(otro.get('/api/panel').status_code, 200)
+        self.client.force_login(self.kardex)
+        self.assertEqual(self.json('patch', f'/api/personal/{aux.pk}', {'activo': False}).json()['persona']['activo'], False)
+        self.client.logout()
+        self.assertEqual(otro.get('/api/panel').status_code, 401)
+        self.assertEqual(self.ingresar('aux@kardex.test', clave).status_code, 400)
+        # Reactivada: vuelve con los mismos permisos.
+        self.client.force_login(self.kardex)
+        self.json('patch', f'/api/personal/{aux.pk}', {'activo': True})
+        self.client.logout()
+        self.assertEqual(self.ingresar('aux@kardex.test', clave).json()['usuario']['permisos'],
+                         ['ver_panel', 'notas', 'claves', 'recepcion'])
+
+    def test_contrasena_nueva_y_aviso_hasta_que_la_cambie(self):
+        self.crear('auxiliar')
+        aux = Usuario.objects.get(email='aux@kardex.test')
+        self.client.force_login(self.kardex)
+        clave = self.client.post(f'/api/personal/{aux.pk}/clave').json()['clave']
+        self.client.logout()
+        self.ingresar('aux@kardex.test', clave)
+        self.assertTrue(self.client.get('/api/panel').json()['claveInicial'])
+        r = self.json('post', '/api/cuenta/clave',
+                      {'clave_actual': clave, 'password': 'NuevaClave#2027', 'confirmar': 'NuevaClave#2027'})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(self.client.get('/api/panel').json()['claveInicial'])
+        self.assertFalse(self.client.get('/api/sesion').json()['usuario']['debeCambiarClave'])
+
+
+class RecepcionTest(Base):
+    """El auxiliar registra el folder que entrega el estudiante y lo revisa con checks."""
+
+    def setUp(self):
+        super().setUp()
+        self.aux = Usuario.objects.create_user('aux@kardex.test', 'clave-aux-2026', nombre='Ana Auxiliar',
+                                               rol='auxiliar', permisos=['recepcion'])
+        self.client.force_login(self.aux)
+
+    def registrar(self, **datos):
+        base = {'nombre': 'perez quispe juan', 'ci': '1234567', 'expedido': 'LP.', 'ru': '200012345', 'tipo': 'azul'}
+        return self.json('post', '/api/recepciones', {**base, **datos})
+
+    def test_registra_con_la_lista_de_la_guia_y_la_hora(self):
+        r = self.registrar()
+        self.assertEqual(r.status_code, 201)
+        d = r.json()['recepcion']
+        self.assertEqual((d['nombre'], d['expedido'], d['tipoNombre']), ('PEREZ QUISPE JUAN', 'LP', 'Técnico Superior'))
+        self.assertEqual(len(d['documentos']), Requisito.objects.filter(nivel_id='azul').count())
+        self.assertEqual(d['faltan'], d['total'])
+        self.assertFalse(d['completo'])
+        self.assertEqual(d['registradoPor'], 'Ana Auxiliar')
+        self.assertIsNotNone(d['recibido'])
+
+    def test_los_cuatro_tipos_de_folder(self):
+        for i, tipo in enumerate(['azul', 'naranja', 'crema_ts', 'crema_lic']):
+            d = self.registrar(tipo=tipo, ru=f'20001234{i}').json()['recepcion']
+            self.assertEqual(len(d['documentos']), Requisito.objects.filter(nivel_id=tipo).count())
+        self.assertEqual(self.registrar(tipo='otro', ru='999999').status_code, 422)
+
+    def test_revisar_con_checks_hasta_completar(self):
+        d = self.registrar().json()['recepcion']
+        codigos = [x['codigo'] for x in d['documentos']]
+        estados = {c: 'entregado' for c in codigos}
+        estados[codigos[0]] = 'no_aplica'
+        estados[codigos[1]] = 'falta'
+        r = self.json('patch', f'/api/recepciones/{d["id"]}', {'documentos': estados, 'observaciones': 'Falta 1'}).json()['recepcion']
+        self.assertEqual((r['faltan'], r['completo'], r['completoDesde']), (1, False, None))
+        estados[codigos[1]] = 'entregado'
+        r = self.json('patch', f'/api/recepciones/{d["id"]}', {'documentos': estados}).json()['recepcion']
+        self.assertTrue(r['completo'])
+        self.assertIsNotNone(r['completoDesde'])
+        self.assertEqual(r['revisadoPor'], 'Ana Auxiliar')
+        self.assertEqual(self.json('patch', f'/api/recepciones/{d["id"]}', {'documentos': {'inventado': 'entregado'}}).status_code, 422)
+        self.assertEqual(self.json('patch', f'/api/recepciones/{d["id"]}', {'documentos': {codigos[0]: 'quizas'}}).status_code, 422)
+
+    def test_datos_invalidos_y_repetidos(self):
+        r = self.registrar(ci='abc', ru='12x', expedido='XX', nombre='')
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(len(r.json()['errores']), 4)
+        self.registrar()
+        self.assertEqual(self.registrar().status_code, 409)  # mismo R.U. y mismo folder
+        self.assertEqual(self.registrar(tipo='naranja').status_code, 201)
+
+    def test_hora_de_recepcion_indicada(self):
+        from django.utils.dateparse import parse_datetime
+        hace_una_hora = timezone.now() - timedelta(hours=1)
+        d = self.registrar(recibido=hace_una_hora.isoformat()).json()['recepcion']
+        self.assertLess(abs((parse_datetime(d['recibido']) - hace_una_hora).total_seconds()), 1)
+        self.assertEqual(self.registrar(ru='3', recibido=(timezone.now() + timedelta(days=1)).isoformat()).status_code, 422)
+
+    def test_la_tecnica_ve_todo_y_solo_ella_borra(self):
+        d = self.registrar().json()['recepcion']
+        self.assertEqual(self.client.delete(f'/api/recepciones/{d["id"]}').status_code, 403)
+        self.client.force_login(self.kardex)
+        lista = self.client.get('/api/recepciones?buscar=perez').json()
+        self.assertEqual((lista['encontrados'], lista['resumen']['hoy']), (1, 1))
+        self.assertEqual(self.client.get('/api/recepciones?estado=completo').json()['encontrados'], 0)
+        self.assertEqual(self.client.delete(f'/api/recepciones/{d["id"]}').status_code, 200)
+        self.assertFalse(Recepcion.objects.exists())
+
+    def test_sin_permiso_no_entra(self):
+        est = self.estudiante()
+        self.client.force_login(est)
+        self.assertEqual(self.client.get('/api/recepciones').status_code, 403)
+        self.aux.permisos = ['ver_panel']
+        self.aux.save()
+        self.client.force_login(self.aux)
+        self.assertEqual(self.registrar().status_code, 403)
 
 
 class DireccionesTest(Base):

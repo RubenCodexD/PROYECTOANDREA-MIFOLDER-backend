@@ -33,10 +33,12 @@ python manage.py runserver
 La API queda en http://127.0.0.1:8000/api/ . Para ver la página, corre también el frontend
 (`npm run dev` en su repositorio) y abre http://localhost:5173.
 
-No hace falta instalar ninguna base de datos: usa SQLite (`db.sqlite3`) mientras no pongas
-`DATABASE_URL` o `TURSO_DATABASE_URL` en `.env`.
+Para programar no hace falta instalar ninguna base de datos: usa SQLite (`db.sqlite3`) mientras
+`DATABASE_URL` esté vacía. La base oficial publicada es **MySQL** (ver "Base de datos").
 
-**Cuenta de Kardex inicial (solo en tu computadora):** `kardex@mifolder.test` / `kardex2026`.
+**Cuenta del Técnico Académico de Kardex (solo en tu computadora):** `kardex@mifolder.test` / `kardex2026`.
+Es la cuenta principal: desde el panel, en **Personal y permisos**, crea las cuentas del auxiliar de
+Kardex, consultor(a) y becarios y marca qué puede hacer cada uno. Su nombre sale de `KARDEX_NOMBRE`.
 Publicado (`DEBUG=false`), `cargar_guia` **no** crea la cuenta si `KARDEX_PASSWORD` falta, es la de
 ejemplo o es débil: lo avisa en el registro (log) del servicio. El panel avisa mientras se siga
 usando la contraseña de ejemplo.
@@ -44,7 +46,8 @@ usando la contraseña de ejemplo.
 **Importante:** `DEBUG` viene apagado si no lo pones. Por eso en tu computadora necesitas el `.env`
 (copiado de `.env.example`, que trae `DEBUG=true`).
 
-Para dar el rol `kardex` a otra cuenta ya creada:
+El personal (auxiliar, consultor(a), becarios) se crea desde la página. Solo para dar el rol de
+**técnico** (`kardex`) a otra cuenta ya creada hace falta la base de datos:
 
 ```
 python manage.py shell -c "from folder.models import Usuario; Usuario.objects.filter(email='correo@ejemplo.com').update(rol='kardex')"
@@ -93,28 +96,98 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | `POST /api/cartas` | todos | Contar una carta generada (solo el tipo). |
 | `GET` / `PUT /api/avance` | con sesión | Mi avance. |
 | `POST /api/seguimiento` | con sesión | Pausar o retomar mi trámite. |
-| `GET /api/panel?buscar=&pagina=` | Kardex | Estadísticas, seguimiento (50 por página) y últimos cambios de la guía. |
-| `GET /api/panel/estudiantes/<id>` | Kardex | Ficha e historial de un estudiante. |
-| `POST /api/panel/estudiantes/<id>/notas` · `/clave` | Kardex | Nota · contraseña nueva. |
-| `PUT /api/panel/colacion` | Kardex | Fecha límite del acto de colación. |
+| `GET /api/panel?buscar=&pagina=` | permiso `ver_panel` | Estadísticas, seguimiento (50 por página) y últimos cambios de la guía. |
+| `GET /api/panel/estudiantes/<id>` | permiso `ver_panel` | Ficha e historial de un estudiante. |
+| `POST /api/panel/estudiantes/<id>/notas` | permiso `notas` | Nota en el historial (queda con el nombre de quien la escribió). |
+| `POST /api/panel/estudiantes/<id>/clave` | permiso `claves` | Contraseña nueva para un estudiante. |
+| `PUT /api/panel/colacion` | permiso `colacion` | Fecha límite del acto de colación. |
+| `GET` · `POST /api/personal` | técnico | Lista del personal e historial · crear una cuenta (devuelve la contraseña una vez). |
+| `PATCH /api/personal/<id>` | técnico | Cambiar cargo, permisos, nombre o desactivar / activar. |
+| `POST /api/personal/<id>/clave` | técnico | Contraseña nueva para alguien del personal. |
+| `POST /api/personal/entregar-cargo` | técnico | Cambio de gestión: entrega el cargo de técnico (pide su contraseña). |
+| `GET /api/creditos` | todos | Técnico, consultor(a) y auxiliar activos, para el pie de la página. |
+| `GET` · `POST /api/recepciones` | permiso `recepcion` | Lista (buscar, tipo, estado) · registrar un folder recibido (la hora queda guardada). |
+| `GET` · `PATCH` · `DELETE /api/recepciones/<id>` | permiso `recepcion` | Ver · revisar con checks y observaciones · borrar (solo el técnico). |
+
+`PUT /api/catalogo/<folder>` (editar la guía) pide el permiso `guia`.
+
+### Roles y permisos
+
+| Rol (`rol`) | Cargo | Qué puede hacer |
+| --- | --- | --- |
+| `kardex` | Técnico Kardex Académico Universitario | Todo, y es el único que crea al personal y le da permisos. |
+| `auxiliar` | Auxiliar de Kardex | Lo que el técnico le marque. Al crearlo: recepción, ver panel, notas y contraseñas. |
+| `consultor` | Consultor(a) de Kardex | Lo que el técnico le marque. Al crearlo: actas y memorándums. |
+| `becario` | Becario(a) de Kardex | Lo que el técnico le marque. Al crearlo: informes técnicos TUS. |
+| `estudiante` | — | Su propio avance. Toda cuenta creada desde "Registro" es de estudiante. |
+
+Permisos: `ver_panel`, `notas`, `claves`, `guia`, `colacion`, `recepcion`, `informes`, `documentos`.
+`notas`, `claves` y `colacion` incluyen `ver_panel` (están dentro del panel de estudiantes).
+Los informes TUS y las actas y memorándums se generan en el navegador: el récord y el Excel no se
+envían al servidor (por eso no tienen dirección en la API).
+El servidor revisa el permiso en **cada** pedido: si el técnico quita un permiso o desactiva una
+cuenta, vale desde el siguiente clic de esa persona (una cuenta desactivada pierde su sesión).
 
 `GET /` responde `{"estado": "ok"}`: sirve para revisar que el servidor está vivo.
 
+## Cómo ingresa cada persona del personal de Kardex
+
+Nadie del personal se registra solo: **la cuenta de cada persona la crea el Técnico Kardex Académico
+Universitario** (en esta gestión, la Lic. Natalia) y ella decide qué puede hacer cada uno. El personal
+cambia cada gestión, pero las pantallas son las mismas: solo se crean o desactivan cuentas.
+
+| Persona | Cómo entra | Qué ve al entrar (menú **Kardex**) | ¿La Lic. Naty da permisos? |
+| --- | --- | --- | --- |
+| **Técnico Kardex Académico Universitario** | Su cuenta la crea el servidor la primera vez (`KARDEX_EMAIL` y `KARDEX_PASSWORD`, ver "Publicar"). | Todo: recepción, informes, actas y memos, seguimiento de estudiantes, editar la guía y **Personal y permisos**. | No: tiene todos los permisos. |
+| **Auxiliar de Kardex** | La técnica crea su cuenta en **Kardex → Personal y permisos → Agregar** (cargo "Auxiliar de Kardex"). La página muestra una contraseña una sola vez: se la entrega en persona. | **Recepción de folders**: registra nombre, C.I., expedido y R.U. (o los lee del récord), el tipo de folder y revisa con checks cada documento. Queda la hora. También el seguimiento de estudiantes. | Sí. Al crearlo ya vienen marcados: recepción, ver el panel, notas y contraseñas. Se pueden cambiar. |
+| **Consultor(a)** | Igual: la técnica crea su cuenta (cargo "Consultor(a) de Kardex"). | **Actas y memorándums de defensa**: sube el Excel (hoja DATOS) y descarga el acta y los memos en Word (.zip) o la planilla en Excel. | Sí. Al crearlo ya viene marcado: actas y memorándums. |
+| **Becarios** | Igual: la técnica crea una cuenta para cada becario (cargo "Becario(a) de Kardex"). | **Informes técnicos TUS**: sube el récord y se llenan solos nombre, C.I., expedido, R.U., tipo (1 o 2 planes) y las gestiones; descarga el Word. | Sí. Al crearlo ya viene marcado: informes técnicos TUS. |
+
+Pasos para cada persona nueva:
+1. Ingresa a **https://(la página)/ingresar** con el correo que le dio la técnica y la contraseña temporal.
+2. La página la lleva a **Mi cuenta** para cambiar esa contraseña (solo ella la sabrá).
+3. Desde el menú **Kardex** usa sus herramientas.
+
+Lo que la técnica ve de los demás: **todas las recepciones** (con la hora y quién registró y revisó),
+el **historial del personal** (quién creó cada cuenta y cambió permisos) y quién escribió cada nota.
+
+**Cambio de gestión (al año siguiente):**
+- La técnica **desactiva** las cuentas de quienes ya no están (por ejemplo, becarios que terminaron) y
+  crea las de las personas nuevas. El pie de la página cambia solo: muestra al técnico, consultor(a) y
+  auxiliar con cuenta activa. En "Cómo sale su cargo en el pie" se puede escribir, por ejemplo, "Consultora Kardex".
+- Para el nuevo técnico: la técnica crea su cuenta y luego usa **Personal y permisos → Cambio de gestión:
+  entregar el cargo de técnico** (pide su contraseña). La cuenta anterior queda desactivada.
+- Si el técnico se fue sin entregar el cargo, en el servidor:
+  `python manage.py nombrar_tecnico correo@nuevo.com --nombre "Lic. Nombre Apellido"`
+  (muestra una contraseña temporal si la cuenta es nueva).
+
 ## Base de datos
 
-SQLite (`db.sqlite3`) en tu computadora, o **Turso** (SQLite en la nube) si pones
-`TURSO_DATABASE_URL` y `TURSO_AUTH_TOKEN` en `.env`. El diagrama, el diccionario de datos, los archivos
-`.sql` y los pasos para Turso están en [`base_de_datos/MODELO.md`](base_de_datos/MODELO.md).
-El conector está en `config/turso/` (Python puro, sin instalar nada extra).
+**MySQL 8** es la base oficial publicada. En tu computadora puedes seguir usando SQLite
+(`db.sqlite3`) dejando `DATABASE_URL` vacía; las tablas son las mismas porque las crea Django.
+
+1. Crea la base y su usuario con [`base_de_datos/mysql/crear_base.sql`](base_de_datos/mysql/crear_base.sql)
+   (en Toad Edge, MySQL Workbench o la consola `mysql`, conectado como root).
+2. En `.env`: `DATABASE_URL=mysql://mifolder:TU_CLAVE@localhost:3306/mi_folder`
+3. `python manage.py migrate` (crea las tablas) y `python manage.py cargar_guia` (guía y cuenta del técnico).
+
+El diagrama, el diccionario de datos y el esquema para revisar en Toad
+([`base_de_datos/mysql/esquema_mysql.sql`](base_de_datos/mysql/esquema_mysql.sql)) están en
+[`base_de_datos/MODELO.md`](base_de_datos/MODELO.md). El conector de Python es `mysqlclient`
+(ya está en `requirements.txt`). Sigue disponible Turso (SQLite en la nube, `config/turso/`), la
+opción del proyecto original.
 
 ## Publicar en Render
 
-1. Crea una base en **Turso** (o PostgreSQL).
+1. Ten una base **MySQL 8** creada con `base_de_datos/mysql/crear_base.sql` (en tu servidor o en un
+   servicio de MySQL en la nube).
 2. Crea un **Web Service** con Docker desde este repositorio (usa el `Dockerfile`).
 3. Variables de entorno del servicio:
    - `SECRET_KEY` (obligatoria).
-   - `TURSO_DATABASE_URL` y `TURSO_AUTH_TOKEN` (o `DATABASE_URL` si usas PostgreSQL).
-   - `KARDEX_EMAIL` y `KARDEX_PASSWORD` (segura: no la de ejemplo, no solo números, 8 caracteres o más).
+   - `DATABASE_URL=mysql://usuario:clave@host:3306/mi_folder` y `MYSQL_SSL=true` si MySQL está en
+     otro servidor.
+   - `KARDEX_EMAIL`, `KARDEX_PASSWORD` (segura: no la de ejemplo, no solo números, 8 caracteres o más)
+     y `KARDEX_NOMBRE` (nombre del Técnico Académico de Kardex).
    - `PROXIES_CONFIABLES`: cuántos proxies hay entre el visitante y Django, para que los límites de
      intentos de ingreso usen la IP real de cada persona. Con el frontend de nginx en Render suelen
      ser **2** (Render delante de nginx y Render delante del backend). Si no estás seguro, déjalo en
@@ -136,6 +209,9 @@ El conector está en `config/turso/` (Python puro, sin instalar nada extra).
 - La API responde con `Content-Security-Policy: default-src 'none'`.
 - Historial de cambios de la guía: quién cambió qué folder y cuándo (se ve en el panel).
 - Las cartas y los avisos de pausa también tienen límite por minuto.
-- Las cuentas nuevas siempre son de estudiante; el rol `kardex` solo se asigna desde la base de datos.
+- Las cuentas nuevas siempre son de estudiante; el rol `kardex` (técnico) solo se asigna desde la base de datos.
+- El personal solo puede lo que el técnico le marcó; cada pedido se revisa en el servidor. Las
+  contraseñas que da el técnico se muestran una sola vez y la página pide cambiarlas.
+- Historial del personal: quién creó cada cuenta, cambió permisos o la desactivó.
 - Con `DEBUG=false` las cookies de sesión solo viajan por HTTPS.
 - El récord académico nunca llega a este servidor: se lee en el navegador.

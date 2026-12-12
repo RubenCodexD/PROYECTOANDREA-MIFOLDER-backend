@@ -32,7 +32,7 @@ def catalogo(request):
     })
 
 
-@api('PUT', kardex=True)
+@api('PUT', permiso='guia')
 def catalogo_actualizar(request, clave):
     """Reemplaza la lista completa de un folder (así también se guarda el orden)."""
     datos = cuerpo(request)

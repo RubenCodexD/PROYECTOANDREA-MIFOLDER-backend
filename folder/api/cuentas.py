@@ -29,6 +29,9 @@ def usuario_json(u):
         'email': u.email,
         'registroUniversitario': u.registro_universitario,
         'rol': u.rol,
+        'cargo': u.cargo,
+        'permisos': u.permisos_efectivos(),
+        'debeCambiarClave': u.debe_cambiar_clave,
         'creado': iso(u.creado),
     }
 
@@ -69,7 +72,7 @@ def registro(request):
     if request.user.is_authenticated:
         raise ErrorApi('Ya iniciaste sesión. Cierra sesión para crear otra cuenta.', 400)
     datos = formulario(RegistroForm(cuerpo(request)))
-    # Toda cuenta nueva es de estudiante. El rol "kardex" solo se da desde la base de datos.
+    # Toda cuenta nueva es de estudiante. El personal lo crea el técnico desde el panel.
     usuario = Usuario.objects.create_user(
         datos['email'], datos['password'],
         nombre=datos['nombre'], registro_universitario=datos['registro_universitario'])
@@ -80,7 +83,7 @@ def registro(request):
 # ---------- Mi cuenta ----------
 def _cuenta_form(request, datos=None):
     form = CuentaForm(datos, instance=request.user)
-    if request.user.es_kardex:
+    if request.user.es_personal:
         del form.fields['registro_universitario']
     return form
 
@@ -103,6 +106,7 @@ def cuenta(request):
 def cuenta_clave(request):
     datos = formulario(CambioClaveForm(request.user, cuerpo(request)))
     request.user.set_password(datos['password'])
+    request.user.debe_cambiar_clave = False
     request.user.save()
     update_session_auth_hash(request, request.user)  # sigue con la sesión abierta
     return JsonResponse({'ok': True})

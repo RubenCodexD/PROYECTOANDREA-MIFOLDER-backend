@@ -46,9 +46,12 @@ def respuesta_error(mensaje, estado, errores=None):
     return JsonResponse({'message': mensaje, 'errores': errores or [mensaje]}, status=estado)
 
 
-def api(*metodos, login=True, kardex=False, limite=None):
+def api(*metodos, login=True, kardex=False, permiso=None, limite=None):
     """Vista JSON: valida método y permisos, limita pedidos por minuto, lee request.json
-    y convierte ErrorApi en una respuesta {"message": ...}."""
+    y convierte ErrorApi en una respuesta {"message": ...}.
+
+    kardex=True: solo el Técnico Académico de Kardex.
+    permiso="notas" (u otro de Usuario.PERMISOS): el técnico o alguien del personal con ese permiso."""
     def decorador(vista):
         @wraps(vista)
         def envuelta(request, *args, **kwargs):
@@ -58,7 +61,9 @@ def api(*metodos, login=True, kardex=False, limite=None):
                 if login and not request.user.is_authenticated:
                     raise ErrorApi('Inicia sesión para continuar.', 401)
                 if kardex and not request.user.es_kardex:
-                    raise ErrorApi('Solo para el personal de Kardex.', 403)
+                    raise ErrorApi('Solo para el Técnico Académico de Kardex.', 403)
+                if permiso and not request.user.tiene(permiso):
+                    raise ErrorApi('No tienes permiso para esto. Pídelo al Técnico Académico de Kardex.', 403)
                 if limite:
                     quien = request.user.pk or ip_de(request)
                     if anotar_intento(f'api:{vista.__name__}:{quien}') > limite:

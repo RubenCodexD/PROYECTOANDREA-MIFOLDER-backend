@@ -1,18 +1,23 @@
 # Modelo de la base de datos · Mi Folder
 
-La base es **SQLite**. En tu computadora vive en `db.sqlite3`; en la nube puede vivir en
-**Turso**, que también es SQLite (libSQL), así que las tablas son exactamente las mismas.
+La base oficial publicada es **MySQL 8**. Para programar, en tu computadora puede ser **SQLite**
+(`db.sqlite3`, sin instalar nada) y también se puede usar **Turso** (SQLite en la nube). Las tablas
+son las mismas en las tres porque las crea Django desde `folder/models.py`.
 
 | Archivo | Para qué |
 | --- | --- |
 | `MODELO.md` | Este documento: diagrama y diccionario de datos. |
-| `esquema.sql` | Solo las tablas (vacías). |
-| `mi_folder.sql` | Base completa: tablas + la guía de 38 requisitos + la cuenta de Kardex. |
+| `mysql/crear_base.sql` | Crea la base `mi_folder` y su usuario en MySQL (ejecutar una vez como root). |
+| `mysql/esquema_mysql.sql` | Las tablas en SQL de MySQL, para revisarlas en Toad (las crea `migrate`). |
+| `mysql/generar_esquema.py` | Vuelve a generar `esquema_mysql.sql` sin necesitar un servidor MySQL. |
+| `esquema.sql` | Solo las tablas en SQL de SQLite (vacías). |
+| `mi_folder.sql` | Base SQLite completa: tablas + la guía de 38 requisitos + la cuenta de Kardex. |
 | `../db.sqlite3` | La misma base completa, lista para usar con `python manage.py runserver`. |
 
 Las tablas se definen en `folder/models.py`; los archivos `.sql` salen de las migraciones
 (`python manage.py migrate` + `python manage.py cargar_guia`). Si cambias un modelo, crea la migración
-con `python manage.py makemigrations` y vuelve a aplicarla con `migrate` (en SQLite o en Turso).
+con `python manage.py makemigrations`, aplícala con `migrate` (en MySQL, SQLite o Turso) y vuelve a
+generar el esquema de MySQL con `python base_de_datos/mysql/generar_esquema.py`.
 
 ## Diagrama entidad-relación
 
@@ -22,6 +27,9 @@ erDiagram
     folder_usuario ||--o{ folder_seguimiento : "tiene historial"
     folder_nivel ||--o{ folder_requisito : "pide"
     folder_usuario |o--o{ folder_cambioguia : "editó la guía"
+    folder_usuario |o--o{ folder_cambiopersonal : "hizo el cambio (técnico)"
+    folder_usuario |o--o{ folder_cambiopersonal : "recibió el cambio (personal)"
+    folder_usuario |o--o{ folder_recepcion : "registró (auxiliar)"
 
     folder_usuario {
         integer id PK
@@ -30,7 +38,36 @@ erDiagram
         varchar(160) email UK "se ingresa con el correo"
         varchar(120) nombre
         varchar(40) registro_universitario
-        varchar(20) rol "estudiante | kardex"
+        varchar(20) rol "estudiante | kardex | auxiliar | consultor | becario"
+        json permisos "lista: ver_panel, notas, claves, guia, colacion"
+        bool is_active "false = cuenta desactivada"
+        bool debe_cambiar_clave
+        varchar(80) cargo_texto "cómo sale en el pie"
+        datetime creado
+    }
+    folder_recepcion {
+        integer id PK
+        varchar(160) nombre
+        varchar(20) ci
+        varchar(4) expedido
+        varchar(20) ru
+        varchar(20) tipo "azul | naranja | crema_ts | crema_lic"
+        json documentos "checks: entregado | no_aplica | falta"
+        text observaciones
+        datetime recibido "hora de recepción"
+        datetime completo_desde
+        bigint registrado_por_id FK
+        varchar(120) registrado_nombre
+        varchar(120) revisado_nombre
+        datetime actualizado
+    }
+    folder_cambiopersonal {
+        integer id PK
+        bigint usuario_id FK "quién hizo el cambio"
+        varchar(120) nombre
+        bigint persona_id FK "a quién"
+        varchar(120) persona_nombre
+        text resumen
         datetime creado
     }
     folder_avance {
@@ -47,6 +84,7 @@ erDiagram
         integer id PK
         bigint usuario_id FK
         varchar(12) autor "estudiante | kardex"
+        varchar(120) autor_nombre "quién del personal"
         varchar(20) motivo
         text detalle
         datetime creado
@@ -102,7 +140,11 @@ Cuentas de estudiantes y del personal de Kardex.
 | `email` | varchar(160) | **Único.** Se guarda en minúsculas. |
 | `nombre` | varchar(120) | Nombres y apellidos. |
 | `registro_universitario` | varchar(40) | Opcional (texto vacío). |
-| `rol` | varchar(20) | `estudiante` (por defecto) o `kardex`. |
+| `rol` | varchar(20) | `estudiante` (por defecto), `kardex` (Técnico Académico de Kardex), `auxiliar`, `consultor` o `becario`. |
+| `permisos` | json | Solo para auxiliar, consultor y becario: lista con `ver_panel`, `notas`, `claves`, `guia`, `colacion`. El técnico los marca en "Personal y permisos". El técnico tiene todos sin necesitar esta lista. |
+| `is_active` | bool | `true` por defecto. `false` = el técnico desactivó la cuenta: no puede ingresar y pierde su sesión. |
+| `cargo_texto` | varchar(80) | Opcional: cómo sale su cargo en el pie (por ejemplo "Consultora Kardex"). Vacío = el nombre del cargo. |
+| `debe_cambiar_clave` | bool | `true` cuando el técnico le dio la contraseña; vuelve a `false` cuando la persona la cambia. |
 | `creado` | datetime | Fecha de registro. |
 
 ### `folder_avance` (modelo `Avance`)
@@ -126,7 +168,8 @@ Historial: pausas del estudiante, cuándo retoma y notas de Kardex.
 | --- | --- | --- |
 | `id` | integer | Clave primaria. Se lista del más nuevo al más viejo. |
 | `usuario_id` | bigint | FK → `folder_usuario.id`. Se borra con el usuario. Con índice. |
-| `autor` | varchar(12) | `estudiante` o `kardex`. |
+| `autor` | varchar(12) | `estudiante` o `kardex` (cualquier persona del personal). |
+| `autor_nombre` | varchar(120) | Nombre de quien del personal escribió la nota (vacío en notas antiguas o del estudiante). |
 | `motivo` | varchar(20) | `dinero`, `tiempo`, `documento`, `requisito`, `kardex`, `vencido`, `otro`, `retomado` o `nota`. |
 | `detalle` | text | Opcional. |
 | `creado` | datetime | Fecha del registro. |
@@ -169,6 +212,39 @@ Historial de cambios de la guía. Una fila cada vez que Kardex guarda un folder 
 | `resumen` | text | Qué cambió: requisitos agregados, quitados, editados, orden y "¿Qué sigue después?". |
 | `creado` | datetime | Fecha y hora del cambio. |
 
+### `folder_cambiopersonal` (modelo `CambioPersonal`)
+Historial del personal: una fila cada vez que el técnico crea una cuenta, cambia cargo o permisos,
+da una contraseña nueva o desactiva / activa una cuenta.
+
+| Columna | Tipo | Reglas |
+| --- | --- | --- |
+| `id` | integer | Clave primaria. Se lista del más nuevo al más viejo. |
+| `usuario_id` | bigint | FK → `folder_usuario.id` (el técnico). NULL si se borra la cuenta. |
+| `nombre` | varchar(120) | Nombre del técnico (copia). |
+| `persona_id` | bigint | FK → `folder_usuario.id` (la persona del personal). NULL si se borra la cuenta. |
+| `persona_nombre` | varchar(120) | Nombre de la persona (copia). |
+| `resumen` | text | Qué cambió, por ejemplo "Permisos: ver el panel, escribir notas…". |
+| `creado` | datetime | Fecha y hora del cambio. |
+
+### `folder_recepcion` (modelo `Recepcion`)
+Folders recibidos en Kardex. Los registra el auxiliar de Kardex; el técnico ve todos.
+
+| Columna | Tipo | Reglas |
+| --- | --- | --- |
+| `id` | integer | Clave primaria. Se lista de la recepción más nueva a la más vieja. |
+| `nombre` | varchar(160) | Apellidos y nombres del estudiante, en mayúsculas. |
+| `ci` | varchar(20) | C.I. (números, con complemento opcional: `1234567-1A`). Con índice. |
+| `expedido` | varchar(4) | `LP`, `OR`, `CB`, `SC`, `PT`, `CH`, `TJ`, `BN` o `PD`. |
+| `ru` | varchar(20) | R.U. (solo números). Con índice. No se repite el mismo R.U. con el mismo tipo. |
+| `tipo` | varchar(20) | `azul` (Técnico Superior), `naranja` (Licenciatura), `crema_ts` (Modalidad TS), `crema_lic` (Modalidad Lic.). |
+| `documentos` | json | Lista copiada de la guía al recibir: `[{"codigo", "titulo", "estado"}]`, estado `entregado`, `no_aplica` o `falta`. |
+| `observaciones` | text | Opcional. |
+| `recibido` | datetime | **Hora de recepción** (la del registro, o la que se indique de los últimos 7 días). |
+| `completo_desde` | datetime | Cuándo quedó sin documentos en `falta`. NULL si aún falta algo. |
+| `registrado_por_id` | bigint | FK → `folder_usuario.id` (quien registró). NULL si se borra la cuenta. |
+| `registrado_nombre`, `revisado_nombre` | varchar(120) | Quién registró y quién hizo la última revisión (copias). |
+| `actualizado` | datetime | Última revisión. |
+
 ### `folder_carta` (modelo `Carta`)
 Contador de cartas generadas. `tipo`: `cert_ts`, `cert_lic`, `res_ts`, `mod_ts`, `mod_lic`.
 
@@ -179,6 +255,34 @@ Una sola fila (`id = 1`) con la fecha límite del acto de colación y un texto.
 `django_migrations` (migraciones aplicadas), `django_session` (sesiones abiertas),
 `django_content_type`, `auth_permission`, `auth_group`, `auth_group_permissions`.
 Las crea `python manage.py migrate`; no hace falta tocarlas.
+
+## Conectar con MySQL (y verla en Toad)
+
+1. Instala **MySQL Server 8** (o usa uno en la nube).
+2. Abre una herramienta que se conecte a MySQL, entra como `root` y ejecuta
+   `base_de_datos/mysql/crear_base.sql` (antes cambia `CAMBIA_ESTA_CLAVE`). Crea la base `mi_folder`
+   con `utf8mb4` (tildes y ñ) y el usuario `mifolder`, que solo puede tocar esa base.
+   - **Toad Edge** o **Toad for MySQL** sí se conectan a MySQL. **Toad for Oracle no**: solo abre bases Oracle.
+   - También sirven MySQL Workbench (gratis, de MySQL) o DBeaver.
+3. En `backend/.env`:
+   ```
+   DATABASE_URL=mysql://mifolder:TU_CLAVE@localhost:3306/mi_folder
+   ```
+4. En la carpeta backend: `python manage.py migrate` (crea todas las tablas) y
+   `python manage.py cargar_guia` (la guía y la cuenta del Técnico Académico de Kardex).
+5. `python manage.py runserver`: la página ya guarda en MySQL. En Toad verás las tablas `folder_*`.
+
+**Pasar a MySQL lo que ya tienes en SQLite** (cuentas y avances): con `DATABASE_URL` vacía ejecuta
+`python manage.py dumpdata folder --indent 2 -o datos.json`; luego pon la URL de MySQL en `.env`,
+ejecuta `python manage.py migrate` y `python manage.py loaddata datos.json` (sin `cargar_guia`: la guía
+y las cuentas ya vienen en `datos.json`).
+
+Notas:
+- La conexión usa `utf8mb4` y el modo estricto de MySQL (rechaza datos que no caben en vez de recortarlos).
+- Si MySQL está en otro servidor, pon `MYSQL_SSL=true` para que la conexión vaya cifrada.
+- `python manage.py test` siempre usa SQLite local: las pruebas nunca tocan tu base MySQL.
+- No edites las tablas a mano en Toad mientras la página está en uso (sobre todo `folder_usuario`):
+  cambia cuentas y permisos desde el panel, así queda en el historial.
 
 ## Conectar con Turso
 

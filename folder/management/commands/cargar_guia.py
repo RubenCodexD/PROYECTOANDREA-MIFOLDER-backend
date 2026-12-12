@@ -11,7 +11,7 @@ from folder.models import Nivel, Requisito, Usuario
 
 
 class Command(BaseCommand):
-    help = 'Carga la guía de requisitos (solo la primera vez) y crea la cuenta de Kardex.'
+    help = 'Carga la guía de requisitos (solo la primera vez) y crea la cuenta del Técnico Académico de Kardex.'
 
     def handle(self, *args, **opciones):
         datos = json.loads((Path(__file__).resolve().parents[2] / 'datos' / 'catalogo.json').read_text('utf-8'))
@@ -33,6 +33,7 @@ class Command(BaseCommand):
         if Usuario.objects.filter(email=email).exists():
             return
         clave = os.environ.get('KARDEX_PASSWORD', '')
+        nombre = os.environ.get('KARDEX_NOMBRE', '').strip() or 'Técnico Académico de Kardex'
         if settings.DEBUG:
             # En tu computadora se puede usar la contraseña de ejemplo.
             clave = clave or settings.CLAVE_KARDEX_EJEMPLO
@@ -46,7 +47,7 @@ class Command(BaseCommand):
                 problema = 'KARDEX_PASSWORD es la contraseña de ejemplo'
             else:
                 try:
-                    validate_password(clave, Usuario(email=email, nombre='Personal de Kardex'))
+                    validate_password(clave, Usuario(email=email, nombre=nombre))
                 except ValidationError as e:
                     problema = 'KARDEX_PASSWORD no es segura: ' + ' '.join(e.messages)
             if problema:
@@ -54,6 +55,7 @@ class Command(BaseCommand):
                     f'No se creó la cuenta de Kardex ({email}): {problema}. '
                     'Pon una contraseña segura en KARDEX_PASSWORD y vuelve a desplegar.'))
                 return
-        Usuario.objects.create_user(email, clave, nombre='Personal de Kardex', rol='kardex')
+        # Cuenta del Técnico Académico de Kardex: la que da permisos al resto del personal.
+        Usuario.objects.create_user(email, clave, nombre=nombre, rol=Usuario.TECNICO)
         if verbosidad:
             self.stdout.write(self.style.SUCCESS(f'Cuenta de Kardex creada: {email}'))
