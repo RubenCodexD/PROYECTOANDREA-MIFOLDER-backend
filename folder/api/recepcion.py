@@ -2,12 +2,12 @@
 folder que entrega y revisa con check cada documento. Queda la hora de recepción y quién la hizo.
 El Técnico Académico de Kardex ve todas (tiene todos los permisos)."""
 import re
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_date, parse_datetime
 
 from ..models import Recepcion, Requisito
 from ..permisos import ErrorApi, api
@@ -28,6 +28,10 @@ def recepcion_json(r, detalle=False):
         'tipoNombre': Recepcion.TIPOS.get(r.tipo, r.tipo),
         'recibido': iso(r.recibido),
         'completoDesde': iso(r.completo_desde),
+        'requisito': r.requisito or None,
+        'requisitoTexto': Recepcion.REQUISITOS.get(r.requisito),
+        'despachado': iso(r.despachado),
+        'despachadoPor': r.despachado_nombre or None,
         'completo': r.completo,
         'faltan': r.faltan,
         'total': len(r.documentos),
@@ -94,6 +98,17 @@ def _recibido(valor):
     return fecha
 
 
+def parse_date_seguro(texto):
+    try:
+        return parse_date(texto) if texto else None
+    except ValueError:  # fecha imposible, como 2026-02-30
+        return None
+
+
+def _inicio_de(dia):
+    return timezone.make_aware(datetime.combine(dia, time.min))
+
+
 def _aplicar_estados(documentos, estados):
     if estados is None:
         return documentos
@@ -123,6 +138,9 @@ def recepciones(request):
         tipo = datos.get('tipo')
         if tipo not in Recepcion.TIPOS:
             raise ErrorApi('Elige el tipo de folder: Técnico Superior, Licenciatura o una modalidad.')
+        requisito = datos.get('requisito')
+        if requisito not in Recepcion.REQUISITOS_POR_TIPO[tipo]:
+            raise ErrorApi('Confirma qué semestres venció el estudiante para este tipo de folder.')
         repetida = Recepcion.objects.filter(ru=limpio['ru'], tipo=tipo).first()
         if repetida:
             raise ErrorApi(
@@ -132,7 +150,7 @@ def recepciones(request):
         # La lista de documentos sale de la guía de ese folder (en su orden) y se guarda tal cual.
         documentos = [{'codigo': q.codigo, 'titulo': q.titulo, 'estado': 'falta'}
                       for q in Requisito.objects.filter(nivel_id=tipo).order_by('orden')]
-        r = Recepcion(**limpio, tipo=tipo, recibido=_recibido(datos.get('recibido')),
+        r = Recepcion(**limpio, tipo=tipo, requisito=requisito, recibido=_recibido(datos.get('recibido')),
                       documentos=_aplicar_estados(documentos, datos.get('documentos')),
                       observaciones=str(datos.get('observaciones') or '').strip()[:2000],
                       registrado_por=request.user, registrado_nombre=request.user.nombre)
@@ -147,12 +165,20 @@ def recepciones(request):
     tipo = request.GET.get('tipo', '')
     if tipo in Recepcion.TIPOS:
         lista = lista.filter(tipo=tipo)
+    # Rango de fechas de recepción (día local, AAAA-MM-DD).
+    desde, hasta = request.GET.get('desde', ''), request.GET.get('hasta', '')
+    if parse_date_seguro(desde):
+        lista = lista.filter(recibido__gte=_inicio_de(parse_date_seguro(desde)))
+    if parse_date_seguro(hasta):
+        lista = lista.filter(recibido__lt=_inicio_de(parse_date_seguro(hasta) + timedelta(days=1)))
     filas = list(lista)
     estado = request.GET.get('estado', '')
     if estado == 'completo':
         filas = [r for r in filas if r.completo]
     elif estado == 'pendiente':
         filas = [r for r in filas if not r.completo]
+    if request.GET.get('todas') == '1':  # para exportar a Excel: todas las filtradas, sin páginas
+        return JsonResponse({'filas': [recepcion_json(r) for r in filas[:5000]]})
     paginas = max(1, -(-len(filas) // POR_PAGINA))
     try:
         pagina = min(max(1, int(request.GET.get('pagina', 1))), paginas)
@@ -199,6 +225,16 @@ def recepcion(request, pk):
         if 'recibido' in datos:
             r.recibido = _recibido(datos['recibido'])
         r.documentos = _aplicar_estados(r.documentos, datos.get('documentos'))
+        if 'despachado' in datos:
+            if datos['despachado'] is True:
+                if not r.despachado:
+                    r.despachado, r.despachado_nombre = timezone.now(), request.user.nombre
+            elif datos['despachado'] is False:
+                if not request.user.es_kardex:
+                    raise ErrorApi('Solo el Técnico Académico puede anular un despacho.', 403)
+                r.despachado, r.despachado_nombre = None, ''
+            else:
+                raise ErrorApi('"despachado" debe ser verdadero o falso.')
         if 'observaciones' in datos:
             r.observaciones = str(datos['observaciones'] or '').strip()[:2000]
         r.revisado_nombre = request.user.nombre

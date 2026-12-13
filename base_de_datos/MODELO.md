@@ -244,6 +244,28 @@ Folders recibidos en Kardex. Los registra el auxiliar de Kardex; el técnico ve 
 | `registrado_por_id` | bigint | FK → `folder_usuario.id` (quien registró). NULL si se borra la cuenta. |
 | `registrado_nombre`, `revisado_nombre` | varchar(120) | Quién registró y quién hizo la última revisión (copias). |
 | `actualizado` | datetime | Última revisión. |
+| `requisito` | varchar(20) | `ts_monografia`, `ts_directo` o `licenciatura` (lo confirmado al recibir). |
+| `despachado`, `despachado_nombre` | datetime, varchar(120) | Cuándo se entregó con carta de conformidad y quién. |
+
+### `folder_logokardex` (modelo `LogoKardex`)
+Logo propio de Kardex (una sola fila, `id = 1`). Si no hay fila, se muestra el logo que trae la página.
+
+| Columna | Tipo | Reglas |
+| --- | --- | --- |
+| `id` | integer | Siempre 1. |
+| `imagen` | blob (longblob en MySQL) | Los bytes de la imagen (PNG, JPG o WebP; máximo 600 KB). |
+| `tipo` | varchar(20) | `image/png`, `image/jpeg` o `image/webp`. |
+| `actualizado` | datetime | Cambia al subir otro logo. |
+| `subido_nombre` | varchar(120) | Quién lo subió. |
+
+### `folder_ajuste` (modelo `Ajuste`)
+Una sola fila (`id = 1`). `gestion` es el año que sale en el pie de la página; vacía o sin fila, se usa el
+año actual. La cambia el técnico en **Personal y permisos**.
+
+### `folder_inscrito` (modelo `Inscrito`) y `folder_cargainscritos` (modelo `CargaInscritos`)
+Lista de estudiantes inscritos que carga el técnico desde Excel; se reemplaza en cada carga.
+`folder_inscrito`: `ci` (único), `ru`, `nombre`, `materias`, `gestion`. `folder_cargainscritos` (una fila):
+`archivo`, `total`, `cargado`, `cargado_nombre`.
 
 ### `folder_carta` (modelo `Carta`)
 Contador de cartas generadas. `tipo`: `cert_ts`, `cert_lic`, `res_ts`, `mod_ts`, `mod_lic`.

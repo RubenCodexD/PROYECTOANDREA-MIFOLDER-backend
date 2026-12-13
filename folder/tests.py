@@ -8,7 +8,7 @@ from django.core.management import call_command
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
-from .models import Avance, CambioGuia, CambioPersonal, Carta, Nivel, Recepcion, Requisito, Seguimiento, Usuario
+from .models import Avance, CambioGuia, CambioPersonal, Carta, Inscrito, LogoKardex, Nivel, Recepcion, Requisito, Seguimiento, Usuario
 from .permisos import ip_de
 
 
@@ -620,7 +620,9 @@ class RecepcionTest(Base):
 
     def registrar(self, **datos):
         base = {'nombre': 'perez quispe juan', 'ci': '1234567', 'expedido': 'LP.', 'ru': '200012345', 'tipo': 'azul'}
-        return self.json('post', '/api/recepciones', {**base, **datos})
+        d = {**base, **datos}
+        d.setdefault('requisito', 'licenciatura' if d['tipo'] in ('naranja', 'crema_lic') else 'ts_directo')
+        return self.json('post', '/api/recepciones', d)
 
     def test_registra_con_la_lista_de_la_guia_y_la_hora(self):
         r = self.registrar()
@@ -670,6 +672,22 @@ class RecepcionTest(Base):
         self.assertLess(abs((parse_datetime(d['recibido']) - hace_una_hora).total_seconds()), 1)
         self.assertEqual(self.registrar(ru='3', recibido=(timezone.now() + timedelta(days=1)).isoformat()).status_code, 422)
 
+    def test_requisito_academico_despacho_y_exportacion(self):
+        self.assertEqual(self.registrar(requisito='licenciatura').status_code, 422)  # no corresponde a TS
+        self.assertEqual(self.registrar(requisito='').status_code, 422)
+        d = self.registrar(requisito='ts_monografia').json()['recepcion']
+        self.assertIn('monografía', d['requisitoTexto'])
+        r = self.json('patch', f'/api/recepciones/{d["id"]}', {'despachado': True}).json()['recepcion']
+        self.assertEqual(r['despachadoPor'], 'Ana Auxiliar')
+        self.assertIsNotNone(r['despachado'])
+        self.assertEqual(self.json('patch', f'/api/recepciones/{d["id"]}', {'despachado': False}).status_code, 403)
+        hoy = timezone.localdate().isoformat()
+        todas = self.client.get(f'/api/recepciones?todas=1&desde={hoy}&hasta={hoy}').json()['filas']
+        self.assertEqual(len(todas), 1)
+        manana = (timezone.localdate() + timedelta(days=1)).isoformat()
+        self.assertEqual(self.client.get(f'/api/recepciones?todas=1&desde={manana}').json()['filas'], [])
+        self.assertEqual(len(self.client.get('/api/recepciones?todas=1&desde=2026-02-30').json()['filas']), 1)
+
     def test_la_tecnica_ve_todo_y_solo_ella_borra(self):
         d = self.registrar().json()['recepcion']
         self.assertEqual(self.client.delete(f'/api/recepciones/{d["id"]}').status_code, 403)
@@ -688,6 +706,84 @@ class RecepcionTest(Base):
         self.aux.save()
         self.client.force_login(self.aux)
         self.assertEqual(self.registrar().status_code, 403)
+
+
+class LogoTest(Base):
+    PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+    def test_el_tecnico_cambia_y_restaura_el_logo(self):
+        self.assertIsNone(self.client.get('/api/creditos').json()['logo'])
+        self.assertEqual(self.client.get('/api/logo-kardex').status_code, 404)
+        self.client.force_login(self.kardex)
+        r = self.json('put', '/api/personal/logo', {'imagen': self.PNG})
+        self.assertEqual(r.status_code, 200)
+        version = r.json()['logo']
+        self.client.logout()
+        self.assertEqual(self.client.get('/api/creditos').json()['logo'], version)
+        img = self.client.get(f'/api/logo-kardex?v={version}')
+        self.assertEqual((img.status_code, img['Content-Type'], img['X-Content-Type-Options']), (200, 'image/png', 'nosniff'))
+        self.assertTrue(img.content.startswith(b'\x89PNG'))
+        self.client.force_login(self.kardex)
+        r = self.client.delete('/api/personal/logo')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIsNone(r.json()['logo'])
+        self.assertFalse(LogoKardex.objects.exists())
+
+    def test_solo_el_tecnico_y_solo_imagenes(self):
+        self.assertEqual(self.json('put', '/api/personal/logo', {'imagen': self.PNG}).status_code, 401)
+        aux = Usuario.objects.create_user('aux@kardex.test', 'clave-aux-2026', nombre='Aux', rol='auxiliar',
+                                          permisos=['recepcion'])
+        self.client.force_login(aux)
+        self.assertEqual(self.json('put', '/api/personal/logo', {'imagen': self.PNG}).status_code, 403)
+        self.client.force_login(self.kardex)
+        for mala in ['data:image/svg+xml;base64,PHN2Zz4=', 'data:image/png;base64,aG9sYQ==', 'hola', '',
+                     'data:image/png;base64,' + 'A' * 900_000]:
+            self.assertEqual(self.json('put', '/api/personal/logo', {'imagen': mala}).status_code, 422)
+        self.assertFalse(LogoKardex.objects.exists())
+
+
+class GestionTest(Base):
+    def test_el_pie_muestra_la_gestion_y_solo_el_tecnico_la_cambia(self):
+        hoy = timezone.localdate().year
+        self.assertEqual(self.client.get('/api/creditos').json()['gestion'], hoy)
+        self.assertEqual(self.json('put', '/api/personal/gestion', {'gestion': 2027}).status_code, 401)
+        self.client.force_login(self.kardex)
+        for mala in ['2027', 1999, 2101, True, 2027.5]:
+            self.assertEqual(self.json('put', '/api/personal/gestion', {'gestion': mala}).status_code, 422, mala)
+        self.assertEqual(self.json('put', '/api/personal/gestion', {'gestion': 2027}).json()['gestion'], 2027)
+        self.assertEqual(self.client.get('/api/creditos').json()['gestion'], 2027)
+        self.assertEqual(self.json('put', '/api/personal/gestion', {'gestion': None}).json()['gestion'], hoy)
+
+
+class InscritosTest(Base):
+    FILAS = [
+        {'ci': '1234567', 'ru': '200012345', 'nombre': 'perez quispe juan', 'materias': 'TGR-956', 'gestion': 'II 2026'},
+        {'ci': '7654321', 'ru': '200054321', 'nombre': 'mamani rojas ana'},
+        {'ci': 'abc', 'ru': '1', 'nombre': 'x'},  # inválida: se omite
+    ]
+
+    def test_el_tecnico_carga_y_el_auxiliar_busca_por_ci(self):
+        aux = Usuario.objects.create_user('aux@kardex.test', 'clave-aux-2026', nombre='Ana Auxiliar',
+                                          rol='auxiliar', permisos=['recepcion'])
+        self.client.force_login(aux)
+        self.assertEqual(self.json('post', '/api/personal/inscritos', {'filas': self.FILAS}).status_code, 403)
+        self.client.force_login(self.kardex)
+        r = self.json('post', '/api/personal/inscritos', {'archivo': 'lista.xlsx', 'filas': self.FILAS})
+        self.assertEqual((r.status_code, r.json()['total'], r.json()['omitidas']), (200, 2, 1))
+        self.client.force_login(aux)
+        self.assertEqual(self.client.get('/api/inscritos').json()['total'], 2)
+        self.assertEqual(self.client.get('/api/inscritos/buscar?ci=1234567').json()['inscrito']['nombre'], 'PEREZ QUISPE JUAN')
+        self.assertIsNone(self.client.get('/api/inscritos/buscar?ci=999').json()['inscrito'])
+        self.client.force_login(self.kardex)
+        self.json('post', '/api/personal/inscritos', {'filas': self.FILAS[:1]})  # reemplaza
+        self.assertEqual(Inscrito.objects.count(), 1)
+        self.assertEqual(self.client.delete('/api/personal/inscritos').json()['total'], 0)
+
+    def test_sin_permiso_no_se_busca(self):
+        self.client.force_login(self.estudiante())
+        self.assertEqual(self.client.get('/api/inscritos/buscar?ci=1234567').status_code, 403)
+        self.client.force_login(self.kardex)
+        self.assertEqual(self.json('post', '/api/personal/inscritos', {'filas': []}).status_code, 422)
 
 
 class DireccionesTest(Base):

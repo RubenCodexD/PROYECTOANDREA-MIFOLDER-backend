@@ -70,6 +70,21 @@ ALTER TABLE `folder_recepcion` ADD CONSTRAINT `folder_recepcion_registrado_por_i
 CREATE INDEX `folder_rece_ru_6428d4_idx` ON `folder_recepcion` (`ru`);
 CREATE INDEX `folder_rece_ci_a571e8_idx` ON `folder_recepcion` (`ci`);
 
+-- ===== folder.0006_logo_kardex =====
+CREATE TABLE `folder_logokardex` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `imagen` longblob NOT NULL, `tipo` varchar(20) NOT NULL, `actualizado` datetime(6) NOT NULL, `subido_nombre` varchar(120) NOT NULL);
+
+-- ===== folder.0007_inscritos_y_despacho =====
+CREATE TABLE `folder_cargainscritos` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `archivo` varchar(200) NOT NULL, `total` integer UNSIGNED NOT NULL CHECK (`total` >= 0), `cargado` datetime(6) NOT NULL, `cargado_nombre` varchar(120) NOT NULL);
+CREATE TABLE `folder_inscrito` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `ci` varchar(20) NOT NULL UNIQUE, `ru` varchar(20) NOT NULL, `nombre` varchar(160) NOT NULL, `materias` varchar(500) NOT NULL, `gestion` varchar(20) NOT NULL);
+ALTER TABLE `folder_recepcion` ADD COLUMN `despachado` datetime(6) NULL;
+ALTER TABLE `folder_recepcion` ADD COLUMN `despachado_nombre` varchar(120) DEFAULT '' NOT NULL;
+ALTER TABLE `folder_recepcion` ALTER COLUMN `despachado_nombre` DROP DEFAULT;
+ALTER TABLE `folder_recepcion` ADD COLUMN `requisito` varchar(20) DEFAULT '' NOT NULL;
+ALTER TABLE `folder_recepcion` ALTER COLUMN `requisito` DROP DEFAULT;
+
+-- ===== folder.0008_ajuste =====
+CREATE TABLE `folder_ajuste` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `gestion` smallint UNSIGNED NULL CHECK (`gestion` >= 0));
+
 -- ===== sessions.0001_initial =====
 CREATE TABLE `django_session` (`session_key` varchar(40) NOT NULL PRIMARY KEY, `session_data` longtext NOT NULL, `expire_date` datetime(6) NOT NULL);
 CREATE INDEX `django_session_expire_date_a5c62663` ON `django_session` (`expire_date`);

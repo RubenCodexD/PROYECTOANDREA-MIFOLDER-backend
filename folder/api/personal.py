@@ -4,7 +4,7 @@ from django.db import transaction
 from django.http import JsonResponse
 
 from ..forms import PersonaForm
-from ..models import CambioPersonal, Usuario
+from ..models import Ajuste, CambioPersonal, LogoKardex, Usuario
 from ..permisos import ErrorApi, api
 from .panel import clave_temporal
 from .validar import cuerpo, formulario, iso
@@ -177,4 +177,22 @@ def creditos(request):
     orden = {c: i for i, c in enumerate(Usuario.CARGOS_EN_PIE)}
     personas = sorted(Usuario.objects.filter(rol__in=Usuario.CARGOS_EN_PIE, is_active=True),
                       key=lambda u: (orden[u.rol], u.creado))
-    return JsonResponse({'kardex': [{'cargo': u.cargo, 'nombre': u.nombre} for u in personas]})
+    logo = LogoKardex.objects.filter(pk=1).only('actualizado').first()
+    return JsonResponse({
+        'kardex': [{'cargo': u.cargo, 'nombre': u.nombre} for u in personas],
+        'logo': logo.version if logo else None,  # None = el logo que trae la página
+        'gestion': Ajuste.gestion_actual(),
+    })
+
+
+@api('PUT', kardex=True, limite=20)
+def gestion(request):
+    """Cambiar la gestión que sale en el pie. null = volver al año actual."""
+    valor = cuerpo(request).get('gestion')
+    if valor is not None and (type(valor) is not int or not 2000 <= valor <= 2100):
+        raise ErrorApi('Escribe el año de la gestión, por ejemplo 2026.')
+    Ajuste.objects.update_or_create(pk=1, defaults={'gestion': valor})
+    CambioPersonal.objects.create(usuario=request.user, nombre=request.user.nombre,
+                                  persona=request.user, persona_nombre='Gestión',
+                                  resumen=f'Puso la gestión {valor}.' if valor else 'Dejó la gestión en el año actual.')
+    return JsonResponse({'gestion': Ajuste.gestion_actual()})

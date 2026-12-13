@@ -4,6 +4,7 @@ from datetime import date
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.db import models
+from django.utils import timezone
 
 
 class UsuarioManager(BaseUserManager):
@@ -289,6 +290,16 @@ class Recepcion(models.Model):
         'crema_lic': 'Modalidad de graduación · Licenciatura',
     }
     EXPEDIDOS = ['LP', 'OR', 'CB', 'SC', 'PT', 'CH', 'TJ', 'BN', 'PD']
+    # Lo que el estudiante ya venció (el auxiliar lo confirma antes de recibir el folder).
+    REQUISITOS = {
+        'ts_monografia': 'Técnico Superior con monografía (venció todo 6º semestre)',
+        'ts_directo': 'Técnico Superior directo, sin monografía (venció todo 8º semestre)',
+        'licenciatura': 'Licenciatura (venció todo, incluido Taller de Grado II)',
+    }
+    REQUISITOS_POR_TIPO = {
+        'azul': ['ts_monografia', 'ts_directo'], 'crema_ts': ['ts_monografia', 'ts_directo'],
+        'naranja': ['licenciatura'], 'crema_lic': ['licenciatura'],
+    }
 
     nombre = models.CharField('Apellidos y nombres', max_length=160)
     ci = models.CharField('C.I.', max_length=20)
@@ -299,6 +310,9 @@ class Recepcion(models.Model):
     # Se guarda el título también, por si después cambia la guía.
     documentos = models.JSONField(default=list, blank=True)
     observaciones = models.TextField(blank=True)
+    requisito = models.CharField(max_length=20, blank=True)  # clave de REQUISITOS
+    despachado = models.DateTimeField(null=True, blank=True)  # cuándo se entregó con conformidad
+    despachado_nombre = models.CharField(max_length=120, blank=True)
     recibido = models.DateTimeField('Hora de recepción')
     completo_desde = models.DateTimeField(null=True, blank=True)  # cuando quedó todo revisado
     registrado_por = models.ForeignKey(Usuario, null=True, on_delete=models.SET_NULL, related_name='recepciones')
@@ -317,3 +331,45 @@ class Recepcion(models.Model):
     @property
     def completo(self):
         return bool(self.documentos) and self.faltan == 0
+
+
+class LogoKardex(models.Model):
+    """Logo propio de Kardex (una sola fila). Sin fila, la página muestra el logo que trae de fábrica.
+    Se guarda en la base de datos para que no se pierda al volver a publicar el servidor."""
+    imagen = models.BinaryField()
+    tipo = models.CharField(max_length=20)  # image/png, image/jpeg o image/webp
+    actualizado = models.DateTimeField(auto_now=True)
+    subido_nombre = models.CharField(max_length=120, blank=True)
+
+    @property
+    def version(self):
+        return int(self.actualizado.timestamp() * 1000)
+
+
+class Ajuste(models.Model):
+    """Ajustes de Kardex que cambian con los años (una sola fila)."""
+    # Gestión que sale en el pie de la página. Vacía = el año actual (cambia sola cada enero).
+    gestion = models.PositiveSmallIntegerField('gestión', null=True, blank=True)
+
+    @classmethod
+    def gestion_actual(cls):
+        fila = cls.objects.filter(pk=1).first()
+        return (fila and fila.gestion) or timezone.localdate().year
+
+
+class Inscrito(models.Model):
+    """Estudiante de la lista de inscritos con materias tomadas (la carga el técnico desde Excel).
+    El auxiliar busca por C.I. para llenar la recepción y la carta de conformidad."""
+    ci = models.CharField('C.I.', max_length=20, unique=True)
+    ru = models.CharField('R.U.', max_length=20)
+    nombre = models.CharField(max_length=160)
+    materias = models.CharField(max_length=500, blank=True)
+    gestion = models.CharField(max_length=20, blank=True)
+
+
+class CargaInscritos(models.Model):
+    """Datos de la última lista cargada (una sola fila)."""
+    archivo = models.CharField(max_length=200)
+    total = models.PositiveIntegerField(default=0)
+    cargado = models.DateTimeField(auto_now=True)
+    cargado_nombre = models.CharField(max_length=120)

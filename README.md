@@ -105,7 +105,12 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | `PATCH /api/personal/<id>` | técnico | Cambiar cargo, permisos, nombre o desactivar / activar. |
 | `POST /api/personal/<id>/clave` | técnico | Contraseña nueva para alguien del personal. |
 | `POST /api/personal/entregar-cargo` | técnico | Cambio de gestión: entrega el cargo de técnico (pide su contraseña). |
-| `GET /api/creditos` | todos | Técnico, consultor(a) y auxiliar activos, para el pie de la página. |
+| `GET /api/creditos` | todos | Técnico, consultor(a) y auxiliar activos, para el pie de la página, la versión del logo propio y la gestión. |
+| `PUT /api/personal/gestion` | técnico | Año que sale en el pie (`null` = año actual). |
+| `GET /api/logo-kardex` | todos | Logo propio de Kardex (404 si usa el de la página). |
+| `PUT` · `DELETE /api/personal/logo` | técnico | Cambiar el logo (PNG, JPG o WebP, máximo 600 KB) · volver al original. |
+| `GET /api/inscritos` · `GET /api/inscritos/buscar?ci=` | permiso `recepcion` | Cuántos hay cargados · buscar un estudiante por C.I. |
+| `POST` · `DELETE /api/personal/inscritos` | técnico | Cargar (reemplaza) o borrar la lista de inscritos. |
 | `GET` · `POST /api/recepciones` | permiso `recepcion` | Lista (buscar, tipo, estado) · registrar un folder recibido (la hora queda guardada). |
 | `GET` · `PATCH` · `DELETE /api/recepciones/<id>` | permiso `recepcion` | Ver · revisar con checks y observaciones · borrar (solo el técnico). |
 
@@ -160,6 +165,20 @@ el **historial del personal** (quién creó cada cuenta y cambió permisos) y qu
 - Si el técnico se fue sin entregar el cargo, en el servidor:
   `python manage.py nombrar_tecnico correo@nuevo.com --nombre "Lic. Nombre Apellido"`
   (muestra una contraseña temporal si la cuenta es nueva).
+
+## Recepción y despacho de folders
+
+1. **La técnica** sube la *Lista de estudiantes inscritos con asignaturas tomadas* (.xlsx) en
+   **Kardex → Recepción de folders**. Al subir otra, reemplaza a la anterior.
+2. **El auxiliar** busca por C.I. y se llenan el nombre y el R.U. (también puede leer el récord o
+   escribir a mano).
+3. Antes de registrar, una ventana pide confirmar qué venció el estudiante: todo 6º (Técnico Superior
+   **con monografía**), todo 8º (Técnico Superior **directo**) o todo incluido Taller de Grado II
+   (Licenciatura). Queda guardado en la recepción.
+4. En la revisión puede ver la **imagen de ejemplo** de cada documento.
+5. Para entregar: **Carta de conformidad (PDF)**, la firma el estudiante y se marca **despachado**.
+6. **Descargar en Excel**: C.I., R.U., nombre, fecha y hora de recepción, quién recibió, trámite,
+   requisito, estado y despacho (con filtros por fecha, tipo y estado).
 
 ## Base de datos
 
