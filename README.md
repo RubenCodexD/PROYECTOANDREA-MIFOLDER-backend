@@ -33,6 +33,34 @@ python manage.py runserver
 La API queda en http://127.0.0.1:8000/api/ . Para ver la página, corre también el frontend
 (`npm run dev` en su repositorio) y abre http://localhost:5173.
 
+### En otra computadora (bajado desde GitHub)
+
+Lo que tiene claves o datos **no se sube** a GitHub: el archivo `.env`, la base de datos
+(`db.sqlite3`) y el entorno `.venv`. Por eso en cada computadora nueva hay que hacer **todos** los
+pasos de arriba. Esa computadora empieza con su propia base vacía: no tiene las cuentas, las
+recepciones ni la lista de inscritos de las otras.
+
+Además del backend, el frontend se corre en **otra terminal**, dentro de su carpeta:
+
+```
+npm install
+npm run dev
+```
+
+### Si aparece "Falta SECRET_KEY"
+
+Falta el archivo `.env`. Dentro de la carpeta del backend (donde está `manage.py`):
+
+```
+copy .env.example .env          (en Linux/Mac: cp .env.example .env)
+python manage.py migrate
+python manage.py cargar_guia
+python manage.py runserver
+```
+
+Ese `.env` de ejemplo sirve **solo para probar en una computadora**. En el servidor se pone una
+`SECRET_KEY` propia y no se pone `DEBUG=true`.
+
 Para programar no hace falta instalar ninguna base de datos: usa SQLite (`db.sqlite3`) mientras
 `DATABASE_URL` esté vacía. La base oficial publicada es **MySQL** (ver "Base de datos").
 
