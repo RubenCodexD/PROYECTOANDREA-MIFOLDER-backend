@@ -1,8 +1,13 @@
 """Cuentas: sesión (ingresar / salir), registro y "Mi cuenta"."""
+import re
+
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.http import JsonResponse
+from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 
+from .. import google as google_api
 from ..forms import CambioClaveForm, CuentaForm, IngresoForm, RegistroForm
 from ..models import Seguimiento, Usuario
 from ..permisos import ErrorApi, anotar_intento, api, intentos_agotados, ip_de
@@ -28,6 +33,7 @@ def usuario_json(u):
         'primerNombre': u.primer_nombre,
         'email': u.email,
         'registroUniversitario': u.registro_universitario,
+        'telefono': u.telefono,
         'rol': u.rol,
         'cargo': u.cargo,
         'permisos': u.permisos_efectivos(),
@@ -45,6 +51,7 @@ def sesion(request):
         return JsonResponse({
             'usuario': usuario_json(u) if u else None,
             'motivos': Seguimiento.MOTIVOS,
+            'googleClientId': settings.GOOGLE_CLIENT_ID or None,
         })
 
     if request.method == 'DELETE':
@@ -58,13 +65,57 @@ def sesion(request):
         if intentos_agotados(llave, maximo):
             raise ErrorApi(mensaje, 429)
     usuario = authenticate(request, email=datos['email'], password=datos['password'])
+    if usuario is not None and datos['ambito'] == 'personal' and usuario.rol == 'estudiante':
+        usuario = None  # una cuenta de estudiante no entra por la pantalla del personal (ni se dice que existe)
     if usuario is None:
         for llave, _, segundos, _ in limites:
             anotar_intento(llave, segundos)
-        raise ErrorApi('Correo o contraseña incorrectos.', 400)
+        raise ErrorApi('Usuario o contraseña incorrectos.', 400)
+    if datos['ambito'] != 'personal' and usuario.rol != 'estudiante':
+        raise ErrorApi('Esta cuenta es del personal de Kardex. Ingresa por «Personal de Kardex».', 400)
     login(request, usuario)
     request.session.set_expiry(60 * 60 * 24 * 30 if datos['recordar'] else None)
     return JsonResponse({'usuario': usuario_json(usuario)})
+
+
+@api('POST', login=False, limite=30)
+def google(request):
+    """Ingresar o crear la cuenta de estudiante con Google. Recibe el comprobante de Google y,
+    opcionalmente, el R.U. leído del récord. El personal de Kardex no ingresa por aquí."""
+    if not settings.GOOGLE_CLIENT_ID:
+        raise ErrorApi('El ingreso con Google no está activado.', 404)
+    if request.user.is_authenticated:
+        raise ErrorApi('Ya iniciaste sesión.', 400)
+    datos = cuerpo(request)
+    try:
+        g = google_api.verificar(str(datos.get('credential') or ''))
+    except ValueError:
+        raise ErrorApi('No se pudo verificar tu cuenta de Google. Inténtalo de nuevo.', 400)
+    email = str(g.get('email') or '').strip().lower()
+    if not g.get('sub') or not email or g.get('email_verified') is not True:
+        raise ErrorApi('Tu cuenta de Google no tiene un correo verificado.', 400)
+    usuario = Usuario.objects.filter(google_sub=g['sub']).first()
+    if usuario is None:
+        existente = Usuario.objects.filter(email=email).first()
+        if existente and existente.rol != 'estudiante':
+            raise ErrorApi('Ese correo es de una cuenta del personal de Kardex. Para ver tu avance como estudiante '
+                           'usa otra cuenta de Google.', 409)
+        if existente:
+            # No se une sola a una cuenta que ya existe: alguien pudo registrar ese correo sin ser su dueño.
+            raise ErrorApi('Ya existe una cuenta con este correo. Ingresa con tu contraseña.', 409)
+        ru = re.sub(r'\D', '', str(datos.get('ru') or ''))
+        nombre = ' '.join(str(g.get('name') or email.split('@')[0]).split())[:120]
+        usuario = Usuario(email=email, nombre=nombre, google_sub=g['sub'],
+                          registro_universitario=ru if 4 <= len(ru) <= 12 else '')
+        usuario.set_unusable_password()
+        usuario.save()
+        estado = 201
+    else:
+        estado = 200
+    if usuario.rol != 'estudiante' or not usuario.is_active:
+        raise ErrorApi('Esta cuenta no puede ingresar con Google.', 403)
+    login(request, usuario, backend='django.contrib.auth.backends.ModelBackend')
+    return JsonResponse({'usuario': usuario_json(usuario)}, status=estado)
 
 
 @api('POST', login=False)
@@ -75,7 +126,8 @@ def registro(request):
     # Toda cuenta nueva es de estudiante. El personal lo crea el técnico desde el panel.
     usuario = Usuario.objects.create_user(
         datos['email'], datos['password'],
-        nombre=datos['nombre'], registro_universitario=datos['registro_universitario'])
+        nombre=datos['nombre'], registro_universitario=datos['registro_universitario'],
+        telefono=datos['telefono'], contacto_aceptado=timezone.now())
     login(request, usuario)
     return JsonResponse({'usuario': usuario_json(usuario)}, status=201)
 
@@ -84,7 +136,8 @@ def registro(request):
 def _cuenta_form(request, datos=None):
     form = CuentaForm(datos, instance=request.user)
     if request.user.es_personal:
-        del form.fields['registro_universitario']
+        for campo in ('registro_universitario', 'telefono', 'acepta_contacto'):
+            del form.fields[campo]
     return form
 
 
@@ -97,8 +150,15 @@ def _cuenta_json(u):
 def cuenta(request):
     if request.method == 'PATCH':
         form = _cuenta_form(request, cuerpo(request))
-        formulario(form)
-        form.save()
+        datos = formulario(form)
+        usuario = form.save(commit=False)
+        if 'telefono' in datos:
+            usuario.telefono = datos['telefono']
+            if datos['telefono'] and not usuario.contacto_aceptado:
+                usuario.contacto_aceptado = timezone.now()
+            if not datos['telefono']:
+                usuario.contacto_aceptado = None
+        usuario.save()
     return JsonResponse(_cuenta_json(request.user))
 
 

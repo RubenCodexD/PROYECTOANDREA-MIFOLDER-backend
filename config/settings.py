@@ -119,6 +119,9 @@ AUTH_PASSWORD_VALIDATORS = [
 # los límites de intentos). 0 = usar la dirección de la conexión. Ver README ("Publicar").
 PROXIES_CONFIABLES = int(os.environ.get('PROXIES_CONFIABLES', '0') or 0)
 # Contraseña pública de ejemplo de la cuenta de Kardex: el panel avisa si todavía se usa.
+# ID de cliente de "Ingresar con Google" (Google Cloud Console). Vacío = el botón no aparece.
+GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '').strip()
+
 CLAVE_KARDEX_EJEMPLO = 'kardex2026'
 
 # Sesión: dura 2 horas sin actividad (con "Recordarme" se amplía a 30 días al ingresar).

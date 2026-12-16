@@ -1,17 +1,52 @@
 """Formularios: validan lo que escribe la persona y producen los mensajes de error."""
+import re
+
 from django import forms
 from django.contrib.auth.password_validation import validate_password
+from django.core.validators import validate_email
 
 from .models import Usuario
 
 
+# Usuario del personal de Kardex: un correo o un nombre sin espacios (marina.gonzales). Los estudiantes
+# siempre tienen un correo (con @), así que un usuario sin @ nunca se confunde con el de un estudiante.
+USUARIO = re.compile(r'[a-z0-9][a-z0-9._-]{2,59}')
+
+
+def usuario_valido(valor):
+    valor = valor.strip().lower()
+    if '@' in valor:
+        validate_email(valor)
+    elif not USUARIO.fullmatch(valor):
+        raise forms.ValidationError(
+            'El usuario lleva de 3 a 60 letras minúsculas, números, punto, guion o guion bajo, sin espacios '
+            '(por ejemplo: marina.gonzales). También puede ser un correo.')
+    return valor
+
+
+def telefono_valido(valor):
+    """Celular boliviano: 8 dígitos que empiezan con 6 o 7 (se acepta con +591). Devuelve solo los 8 dígitos."""
+    digitos = re.sub(r'\D', '', str(valor or ''))
+    if len(digitos) == 11 and digitos.startswith('591'):
+        digitos = digitos[3:]
+    if not re.fullmatch(r'[67]\d{7}', digitos):
+        raise forms.ValidationError('Escribe tu celular de 8 dígitos, por ejemplo 70012345.')
+    return digitos
+
+
 class IngresoForm(forms.Form):
-    email = forms.EmailField(label='Correo')
+    # Estudiantes: su correo. Personal de Kardex: su usuario (que también puede ser un correo).
+    email = forms.CharField(label='Usuario o correo', max_length=160)
     password = forms.CharField(label='Contraseña')
     recordar = forms.BooleanField(required=False)
+    # Desde qué pantalla ingresa: cada tipo de cuenta tiene su propia entrada.
+    ambito = forms.ChoiceField(choices=[('estudiante', ''), ('personal', '')], required=False)
 
     def clean_email(self):
         return self.cleaned_data['email'].strip().lower()
+
+    def clean_ambito(self):
+        return self.cleaned_data.get('ambito') or 'estudiante'
 
 
 class _ClaveNuevaMixin(forms.Form):
@@ -36,6 +71,13 @@ class _ClaveNuevaMixin(forms.Form):
 
 class RegistroForm(_ClaveNuevaMixin, forms.ModelForm):
     # El mixin va primero: así su clean() (contraseñas iguales) sí se ejecuta.
+    telefono = forms.CharField(label='Celular', max_length=20)
+    acepta_contacto = forms.BooleanField(
+        required=True, error_messages={'required': 'Acepta que Kardex te contacte por tu trámite para inscribirte.'})
+
+    def clean_telefono(self):
+        return telefono_valido(self.cleaned_data['telefono'])
+
     class Meta:
         model = Usuario
         fields = ['nombre', 'registro_universitario', 'email']  # el rol nunca se acepta desde la web
@@ -49,9 +91,24 @@ class RegistroForm(_ClaveNuevaMixin, forms.ModelForm):
 
 
 class CuentaForm(forms.ModelForm):
+    # Solo para estudiantes. Vacío = sin celular (se puede quitar); si lo escribe, debe aceptar el contacto.
+    telefono = forms.CharField(label='Celular', max_length=20, required=False)
+    acepta_contacto = forms.BooleanField(required=False)
+
     class Meta:
         model = Usuario
         fields = ['nombre', 'registro_universitario']
+
+    def clean_telefono(self):
+        valor = (self.cleaned_data.get('telefono') or '').strip()
+        return telefono_valido(valor) if valor else ''
+
+    def clean(self):
+        datos = super().clean()
+        ya = self.instance.contacto_aceptado
+        if datos.get('telefono') and not (datos.get('acepta_contacto') or ya):
+            self.add_error('acepta_contacto', 'Acepta que Kardex te contacte por tu trámite.')
+        return datos
 
 
 class CambioClaveForm(_ClaveNuevaMixin):
@@ -76,7 +133,7 @@ class CambioClaveForm(_ClaveNuevaMixin):
 class PersonaForm(forms.Form):
     """Datos de una cuenta del personal que crea el técnico."""
     nombre = forms.CharField(label='Nombres y apellidos', max_length=120)
-    email = forms.EmailField(label='Correo', max_length=160)
+    email = forms.CharField(label='Usuario', max_length=160)  # usuario (o correo) con el que ingresa
 
     def clean_nombre(self):
         nombre = ' '.join(self.cleaned_data['nombre'].split())
@@ -85,7 +142,7 @@ class PersonaForm(forms.Form):
         return nombre
 
     def clean_email(self):
-        return self.cleaned_data['email'].strip().lower()
+        return usuario_valido(self.cleaned_data['email'])
 
 
 class NotaForm(forms.Form):

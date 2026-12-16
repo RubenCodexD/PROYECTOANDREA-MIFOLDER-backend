@@ -4,7 +4,9 @@ import re
 from django.http import JsonResponse
 from django.utils import timezone
 
-from ..models import Avance, Nivel, Seguimiento
+import unicodedata
+
+from ..models import Avance, Nivel, Recepcion, Seguimiento
 from ..permisos import ErrorApi, api
 from .validar import cuerpo, fecha_real, objeto, texto
 
@@ -71,3 +73,36 @@ def seguimiento(request):
     s = Seguimiento.objects.create(
         usuario=request.user, autor='estudiante', motivo=motivo, detalle=detalle)
     return JsonResponse({'pausa': pausa_json(s)})
+
+
+def palabras_de(nombre):
+    sin_tildes = unicodedata.normalize('NFD', nombre).encode('ascii', 'ignore').decode()
+    return {p for p in re.split(r'[^A-Z]+', sin_tildes.upper()) if len(p) >= 3}
+
+
+@api('GET', limite=60)
+def mi_tramite(request):
+    """Lo que Kardex registró de este estudiante en recepción (lo actualiza el personal, no el estudiante).
+    Se une a la cuenta por el R.U. y, para que nadie vea el folder de otra persona escribiendo su R.U.,
+    el nombre de la cuenta debe compartir al menos dos palabras con el de la recepción."""
+    ru = re.sub(r'\D', '', request.user.registro_universitario or '')
+    if not ru:
+        return JsonResponse({'sinRu': True, 'recepciones': []})
+    mias = palabras_de(request.user.nombre)
+    filas = [r for r in Recepcion.objects.filter(ru=ru) if len(mias & palabras_de(r.nombre)) >= 2]
+    return JsonResponse({'sinRu': False, 'recepciones': [{
+        'id': r.id,
+        'tipoNombre': Recepcion.TIPOS.get(r.tipo, r.tipo),
+        'recibido': r.recibido.isoformat(),
+        'completo': r.completo,
+        'faltan': r.faltan,
+        'total': len(r.documentos),
+        'despachado': r.despachado.isoformat() if r.despachado else None,
+        'etapa': r.etapa,
+        'etapaTexto': Recepcion.ETAPAS.get(r.etapa, r.etapa),
+        'codigo': r.codigo_seguimiento,
+        'movimientos': [{'etapa': Recepcion.ETAPAS.get(m.etapa, m.etapa), 'codigo': m.codigo,
+                         'creado': m.creado.isoformat()} for m in r.movimientos.all()[:30]],
+        'documentos': [{'titulo': d['titulo'], 'estado': d['estado']} for d in r.documentos],
+        'observaciones': r.observaciones,
+    } for r in filas]})

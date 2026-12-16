@@ -4,17 +4,42 @@ El Técnico Académico de Kardex ve todas (tiene todos los permisos)."""
 import re
 from datetime import datetime, time, timedelta
 
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
-from ..models import Recepcion, Requisito
+from ..forms import telefono_valido
+from ..models import AvisoRecepcion, MovimientoRecepcion, Recepcion, Requisito, Usuario
 from ..permisos import ErrorApi, api
-from .validar import cuerpo, iso
+from .estudiante import palabras_de
+from .validar import cuerpo, iso, texto
 
 POR_PAGINA = 30
 ESTADOS = ('entregado', 'no_aplica', 'falta')
+
+
+CODIGO = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ./_-]{0,39}')
+
+
+def cuenta_de(r):
+    """La cuenta de estudiante de esta recepción (mismo R.U. y al menos dos palabras del nombre), si existe."""
+    return next((u for u in Usuario.objects.filter(rol='estudiante', registro_universitario__contains=r.ru)
+                 if re.sub(r'\D', '', u.registro_universitario) == r.ru
+                 and len(palabras_de(u.nombre) & palabras_de(r.nombre)) >= 2), None)
+
+
+def telefono_de(r):
+    """Celular para avisar: el anotado en la recepción o, si no, el de su cuenta (si aceptó que lo contacten)."""
+    if r.telefono:
+        return r.telefono
+    u = cuenta_de(r)
+    return u.telefono if u and u.contacto_aceptado else ''
+
+
+def _mover(r, nombre, nota=''):
+    MovimientoRecepcion.objects.create(recepcion=r, etapa=r.etapa, codigo=r.codigo_seguimiento, nota=nota, nombre=nombre)
 
 
 def recepcion_json(r, detalle=False):
@@ -32,6 +57,9 @@ def recepcion_json(r, detalle=False):
         'requisitoTexto': Recepcion.REQUISITOS.get(r.requisito),
         'despachado': iso(r.despachado),
         'despachadoPor': r.despachado_nombre or None,
+        'etapa': r.etapa,
+        'etapaTexto': Recepcion.ETAPAS.get(r.etapa, r.etapa),
+        'codigo': r.codigo_seguimiento,
         'completo': r.completo,
         'faltan': r.faltan,
         'total': len(r.documentos),
@@ -42,6 +70,13 @@ def recepcion_json(r, detalle=False):
     if detalle:
         datos['documentos'] = r.documentos
         datos['observaciones'] = r.observaciones
+        datos['telefono'] = telefono_de(r)
+        datos['telefonoPropio'] = r.telefono
+        datos['movimientos'] = [{'etapa': Recepcion.ETAPAS.get(m.etapa, m.etapa), 'codigo': m.codigo, 'nota': m.nota,
+                                 'nombre': m.nombre, 'creado': iso(m.creado)} for m in r.movimientos.all()[:30]]
+        datos['avisos'] = [{'canal': AvisoRecepcion.CANALES.get(a.canal, a.canal),
+                            'motivo': AvisoRecepcion.MOTIVOS.get(a.motivo, a.motivo),
+                            'nombre': a.nombre, 'creado': iso(a.creado)} for a in r.avisos.all()[:30]]
     return datos
 
 
@@ -138,8 +173,9 @@ def recepciones(request):
         tipo = datos.get('tipo')
         if tipo not in Recepcion.TIPOS:
             raise ErrorApi('Elige el tipo de folder: Técnico Superior, Licenciatura o una modalidad.')
-        requisito = datos.get('requisito')
-        if requisito not in Recepcion.REQUISITOS_POR_TIPO[tipo]:
+        posibles = Recepcion.REQUISITOS_POR_TIPO[tipo]
+        requisito = datos.get('requisito') if posibles else ''
+        if posibles and requisito not in posibles:
             raise ErrorApi('Confirma qué semestres venció el estudiante para este tipo de folder.')
         repetida = Recepcion.objects.filter(ru=limpio['ru'], tipo=tipo).first()
         if repetida:
@@ -156,6 +192,7 @@ def recepciones(request):
                       registrado_por=request.user, registrado_nombre=request.user.nombre)
         _marcar_completo(r)
         r.save()
+        _mover(r, request.user.nombre, 'Folder recibido en Kardex')
         return JsonResponse({'recepcion': recepcion_json(r, detalle=True)}, status=201)
 
     lista = Recepcion.objects.all()
@@ -171,12 +208,16 @@ def recepciones(request):
         lista = lista.filter(recibido__gte=_inicio_de(parse_date_seguro(desde)))
     if parse_date_seguro(hasta):
         lista = lista.filter(recibido__lt=_inicio_de(parse_date_seguro(hasta) + timedelta(days=1)))
+    if request.GET.get('etapa', '') in Recepcion.ETAPAS:
+        lista = lista.filter(etapa=request.GET['etapa'])
     filas = list(lista)
     estado = request.GET.get('estado', '')
     if estado == 'completo':
         filas = [r for r in filas if r.completo]
     elif estado == 'pendiente':
         filas = [r for r in filas if not r.completo]
+    elif estado == 'despachado':
+        filas = [r for r in filas if r.despachado]
     if request.GET.get('todas') == '1':  # para exportar a Excel: todas las filtradas, sin páginas
         return JsonResponse({'filas': [recepcion_json(r) for r in filas[:5000]]})
     paginas = max(1, -(-len(filas) // POR_PAGINA))
@@ -192,6 +233,7 @@ def recepciones(request):
             'hoy': sum(1 for r in todas if timezone.localtime(r.recibido).date() == hoy),
             'completos': sum(1 for r in todas if r.completo),
             'pendientes': sum(1 for r in todas if not r.completo),
+            'despachados': sum(1 for r in todas if r.despachado),
         },
         'tipos': [{'clave': k, 'texto': t} for k, t in Recepcion.TIPOS.items()],
         'expedidos': Recepcion.EXPEDIDOS,
@@ -225,13 +267,34 @@ def recepcion(request, pk):
         if 'recibido' in datos:
             r.recibido = _recibido(datos['recibido'])
         r.documentos = _aplicar_estados(r.documentos, datos.get('documentos'))
+        cambio, nota = False, texto(datos.get('nota'), 'nota', 200)
+        if 'etapa' in datos and datos['etapa'] != r.etapa:
+            if datos['etapa'] not in Recepcion.ETAPAS_EDITABLES:
+                raise ErrorApi('Esa etapa no existe. «Entregado» se marca al despachar con la carta de conformidad.')
+            if r.despachado:
+                raise ErrorApi('Este folder ya fue entregado al estudiante.')
+            r.etapa, cambio = datos['etapa'], True
+        if 'codigo' in datos:
+            codigo = texto(datos['codigo'], 'código', 40)
+            if codigo and not CODIGO.fullmatch(codigo):
+                raise ErrorApi('El código solo lleva letras, números, espacios y . / _ -')
+            cambio = cambio or codigo != r.codigo_seguimiento
+            r.codigo_seguimiento = codigo
+        if 'telefono' in datos:
+            try:
+                r.telefono = telefono_valido(datos['telefono']) if str(datos['telefono'] or '').strip() else ''
+            except ValidationError as e:
+                raise ErrorApi(e.messages[0])
         if 'despachado' in datos:
             if datos['despachado'] is True:
                 if not r.despachado:
                     r.despachado, r.despachado_nombre = timezone.now(), request.user.nombre
+                    r.etapa, cambio, nota = 'entregado', True, nota or 'Entregado con carta de conformidad'
             elif datos['despachado'] is False:
                 if not request.user.es_kardex:
                     raise ErrorApi('Solo el Técnico Académico puede anular un despacho.', 403)
+                if r.despachado:
+                    r.etapa, cambio, nota = 'listo', True, nota or 'Despacho anulado'
                 r.despachado, r.despachado_nombre = None, ''
             else:
                 raise ErrorApi('"despachado" debe ser verdadero o falso.')
@@ -240,4 +303,17 @@ def recepcion(request, pk):
         r.revisado_nombre = request.user.nombre
         _marcar_completo(r)
         r.save()
+        if cambio:
+            _mover(r, request.user.nombre, nota)
     return JsonResponse({'recepcion': recepcion_json(r, detalle=True)})
+
+
+@api('POST', permiso='recepcion', limite=60)
+def avisar(request, pk):
+    """Deja constancia de que alguien del personal avisó al estudiante (el mensaje lo envía esa persona)."""
+    r = _recepcion(pk)
+    datos = cuerpo(request)
+    if datos.get('canal') not in AvisoRecepcion.CANALES or datos.get('motivo') not in AvisoRecepcion.MOTIVOS:
+        raise ErrorApi('Elige cómo y por qué se avisó.')
+    AvisoRecepcion.objects.create(recepcion=r, canal=datos['canal'], motivo=datos['motivo'], nombre=request.user.nombre)
+    return JsonResponse({'recepcion': recepcion_json(r, detalle=True)}, status=201)

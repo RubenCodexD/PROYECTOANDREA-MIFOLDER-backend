@@ -6,6 +6,7 @@ from .api import cuentas, estudiante, guia, inscritos, logo, panel, personal, re
 urlpatterns = [
     # Cuentas
     path('sesion', cuentas.sesion),                 # GET quién soy · POST ingresar · DELETE salir
+    path('sesion/google', cuentas.google),          # POST ingresar o crear la cuenta con Google
     path('registro', cuentas.registro),             # POST crear cuenta de estudiante
     path('cuenta', cuentas.cuenta),                 # GET / PATCH mis datos
     path('cuenta/clave', cuentas.cuenta_clave),     # POST cambiar mi contraseña
@@ -18,6 +19,7 @@ urlpatterns = [
     # El estudiante
     path('avance', estudiante.avance),              # GET / PUT mi avance
     path('seguimiento', estudiante.seguimiento),    # POST pausar o retomar mi trámite
+    path('mi-tramite', estudiante.mi_tramite),      # GET lo que Kardex registró de mi folder
 
     # Panel de Kardex
     path('panel', panel.panel),
@@ -41,5 +43,6 @@ urlpatterns = [
     path('inscritos/buscar', inscritos.buscar),                 # GET ?ci= un estudiante
     path('personal/inscritos', inscritos.cargar),               # POST / DELETE la lista (solo el técnico)
     path('recepciones', recepcion.recepciones),                 # GET lista · POST registrar
+    path('recepciones/<int:pk>/avisos', recepcion.avisar),      # POST dejar constancia de un aviso al estudiante
     path('recepciones/<int:pk>', recepcion.recepcion),          # GET · PATCH checks · DELETE (técnico)
 ]

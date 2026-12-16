@@ -1,8 +1,10 @@
-"""Lista de estudiantes inscritos (Excel que carga el Técnico Académico). El personal de recepción
-busca de a uno por C.I.; la lista completa nunca se entrega por la API."""
+"""Lista de estudiantes inscritos (Excel que carga el Técnico Académico). El personal de recepción y
+los becarios (informes TUS) buscan por C.I., R.U. o nombre; cada búsqueda devuelve pocas
+coincidencias, nunca la lista completa."""
 import re
 
 from django.db import transaction
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.http import JsonResponse
 
 from ..models import CambioPersonal, CargaInscritos, Inscrito
@@ -10,6 +12,12 @@ from ..permisos import ErrorApi, api
 from .validar import cuerpo, iso
 
 MAX_FILAS = 20000
+MAX_SUGERENCIAS = 8
+
+
+def _puede_buscar(usuario):
+    if not (usuario.tiene('recepcion') or usuario.tiene('informes')):
+        raise ErrorApi('No tienes permiso para esto. Pídelo al Técnico Académico de Kardex.', 403)
 
 
 def _limpio(valor, maximo):
@@ -36,17 +44,30 @@ def _info():
     return {'total': c.total, 'archivo': c.archivo, 'cargado': iso(c.cargado), 'cargadoPor': c.cargado_nombre}
 
 
-@api('GET', permiso='recepcion')
+@api('GET')
 def estado(request):
+    _puede_buscar(request.user)
     return JsonResponse(_info())
 
 
-@api('GET', permiso='recepcion', limite=120)
+@api('GET', limite=300)
 def buscar(request):
-    ci = ''.join(request.GET.get('ci', '').split()).upper()[:20]
-    u = Inscrito.objects.filter(ci=ci).first() if ci else None
-    return JsonResponse({'inscrito': u and {
-        'ci': u.ci, 'ru': u.ru, 'nombre': u.nombre, 'materias': u.materias, 'gestion': u.gestion}})
+    """Sugerencias mientras se escribe: ?q= (C.I., R.U. o partes del nombre; desde 3 caracteres)."""
+    _puede_buscar(request.user)
+    q = ' '.join(request.GET.get('q', '').split()).upper()[:60]
+    if len(q) < 3:
+        return JsonResponse({'inscritos': []})
+    nombre = Q()
+    for palabra in q.split():
+        nombre &= Q(nombre__icontains=palabra)
+    # Primero el C.I. o R.U. exacto, después los demás por nombre.
+    lista = (Inscrito.objects.filter(Q(ci__startswith=q) | Q(ru__startswith=q) | nombre)
+             .annotate(exacto=Case(When(Q(ci=q) | Q(ru=q), then=Value(0)), default=Value(1),
+                                   output_field=IntegerField()))
+             .order_by('exacto', 'nombre')[:MAX_SUGERENCIAS])
+    return JsonResponse({'inscritos': [
+        {'ci': u.ci, 'ru': u.ru, 'nombre': u.nombre, 'materias': u.materias, 'gestion': u.gestion}
+        for u in lista]})
 
 
 @api('POST', 'DELETE', kardex=True, limite=10)

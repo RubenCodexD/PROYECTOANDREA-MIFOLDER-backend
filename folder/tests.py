@@ -2,6 +2,7 @@
 import json
 import os
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.core.cache import cache
 from django.core.management import call_command
@@ -30,7 +31,9 @@ class Base(TestCase):
         return getattr(cliente, metodo)(url, cuerpo, content_type='application/json')
 
     def ingresar(self, email, clave):
-        return self.json('post', '/api/sesion', {'email': email, 'password': clave})
+        u = Usuario.objects.filter(email__iexact=email).first()
+        ambito = 'personal' if u and u.rol != 'estudiante' else 'estudiante'
+        return self.json('post', '/api/sesion', {'email': email, 'password': clave, 'ambito': ambito})
 
     def avance_de(self, u, fechas=None, marcados=None):
         Avance.objects.create(usuario=u, nivel='azul', marcados=marcados or {}, fechas=fechas or {})
@@ -102,6 +105,18 @@ class GuiaTest(Base):
         cert = next(c for c in r['cartas'] if c['clave'] == 'cert_ts')
         self.assertEqual((cert['texto'], cert['total']), ('Calificaciones y conclusión · TS', 1))
 
+    def test_el_panel_cuenta_los_folders_recibidos_y_despachados(self):
+        from django.utils import timezone as tz
+        for i, (tipo, despachado) in enumerate([('azul', True), ('azul', False), ('crema_ts', False)]):
+            Recepcion.objects.create(nombre='X', ci=f'100000{i}', expedido='LP', ru=f'20000000{i}', tipo=tipo,
+                                     recibido=tz.now(), registrado_nombre='Aux',
+                                     despachado=tz.now() if despachado else None)
+        self.client.force_login(self.kardex)
+        filas = {f['clave']: f for f in self.client.get('/api/panel').json()['recepciones']}
+        self.assertEqual((filas['azul']['recibidos'], filas['azul']['despachados']), (2, 1))
+        self.assertEqual((filas['crema_ts']['recibidos'], filas['crema_ts']['despachados']), (1, 0))
+        self.assertEqual((filas['naranja']['recibidos'], filas['naranja']['despachados']), (0, 0))
+
     def test_cada_cambio_de_la_guia_queda_en_el_historial(self):
         lista = self.client.get('/api/catalogo').json()['catalog']['crema_ts']
         nuevo = {**lista[0], 'id': 'nuevo_req', 'title': 'Requisito nuevo'}
@@ -135,7 +150,7 @@ class CuentasTest(Base):
 
     def test_un_estudiante_se_registra_y_guarda_su_avance(self):
         r = self.json('post', '/api/registro', {'nombre': 'Ana Quispe', 'email': 'Ana@Example.com',
-                                                'password': 'secreta123', 'confirmar': 'secreta123'})
+                                                'password': 'secreta123', 'confirmar': 'secreta123', 'telefono': '70012345', 'acepta_contacto': True})
         self.assertEqual(r.status_code, 201)
         self.assertEqual(r.json()['usuario']['rol'], 'estudiante')
         self.assertEqual(self.client.get('/api/sesion').json()['usuario']['email'], 'ana@example.com')
@@ -152,11 +167,11 @@ class CuentasTest(Base):
 
     def test_una_cuenta_nueva_nunca_es_de_kardex(self):
         self.json('post', '/api/registro', {'nombre': 'Intruso', 'email': 'x@example.com', 'rol': 'kardex',
-                                            'password': 'secreta123', 'confirmar': 'secreta123'})
+                                            'password': 'secreta123', 'confirmar': 'secreta123', 'telefono': '70012345', 'acepta_contacto': True})
         self.assertEqual(Usuario.objects.get(email='x@example.com').rol, 'estudiante')
 
     def test_registro_valida_clave_y_correo_repetido(self):
-        malo = {'nombre': 'A', 'email': 'a@x.com', 'password': 'corta', 'confirmar': 'corta'}
+        malo = {'nombre': 'A', 'email': 'a@x.com', 'password': 'corta', 'confirmar': 'corta', 'telefono': '70012345', 'acepta_contacto': True}
         r = self.json('post', '/api/registro', malo)
         self.assertEqual(r.status_code, 422)
         self.assertIn('demasiado corta', r.json()['message'])
@@ -188,18 +203,18 @@ class CuentasTest(Base):
     def test_otra_persona_no_puede_bloquear_tu_ingreso(self):
         atacante = {'HTTP_X_FORWARDED_FOR': '203.0.113.9'}
         for _ in range(5):
-            self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'mala'}),
+            self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'mala', 'ambito': 'personal'}),
                              content_type='application/json', **atacante)
-        r = self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'kardex2026'}),
+        r = self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'kardex2026', 'ambito': 'personal'}),
                              content_type='application/json', HTTP_X_FORWARDED_FOR='198.51.100.7')
         self.assertEqual(r.status_code, 200)
 
     def test_tope_de_intentos_por_correo_desde_muchas_ip(self):
         with override_settings(PROXIES_CONFIABLES=1):
             for i in range(30):
-                self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'mala'}),
+                self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'mala', 'ambito': 'personal'}),
                                  content_type='application/json', HTTP_X_FORWARDED_FOR=f'203.0.113.{i}')
-            r = self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'kardex2026'}),
+            r = self.client.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'kardex2026', 'ambito': 'personal'}),
                                  content_type='application/json', HTTP_X_FORWARDED_FOR='198.51.100.7')
         self.assertEqual(r.status_code, 429)
         self.assertIn('15 minutos', r.json()['message'])
@@ -267,12 +282,12 @@ class CuentasTest(Base):
     @override_settings(DEBUG=False)
     def test_sin_token_csrf_no_se_puede_cambiar_nada(self):
         cliente = Client(enforce_csrf_checks=True)
-        r = self.json('post', '/api/sesion', {'email': 'kardex@mifolder.test', 'password': 'kardex2026'},
+        r = self.json('post', '/api/sesion', {'email': 'kardex@mifolder.test', 'password': 'kardex2026', 'ambito': 'personal'},
                       cliente=cliente)
         self.assertEqual(r.status_code, 403)
         self.assertIn('Recarga la página', r.json()['message'])
         token = cliente.get('/api/sesion').cookies['csrftoken'].value
-        r = cliente.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'kardex2026'}),
+        r = cliente.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': 'kardex2026', 'ambito': 'personal'}),
                          content_type='application/json', HTTP_X_CSRFTOKEN=token)
         self.assertEqual(r.status_code, 200)
 
@@ -470,7 +485,7 @@ class PersonalTest(Base):
         self.client.force_login(self.kardex)
         self.assertEqual(self.json('post', '/api/personal',
                                    {'nombre': 'Ana', 'email': 'YA@x.com', 'rol': 'auxiliar'}).status_code, 409)
-        r = self.json('post', '/api/personal', {'nombre': '', 'email': 'no-es-correo', 'rol': 'auxiliar'})
+        r = self.json('post', '/api/personal', {'nombre': '', 'email': 'no es usuario', 'rol': 'auxiliar'})
         self.assertEqual(r.status_code, 422)
         self.assertEqual(len(r.json()['errores']), 2)
 
@@ -580,7 +595,7 @@ class PersonalTest(Base):
         aux = Usuario.objects.get(email='aux@kardex.test')
         otro = Client()
         self.assertEqual(self.ingresar('aux@kardex.test', clave).status_code, 200)
-        self.json('post', '/api/sesion', {'email': 'aux@kardex.test', 'password': clave}, cliente=otro)
+        self.json('post', '/api/sesion', {'email': 'aux@kardex.test', 'password': clave, 'ambito': 'personal'}, cliente=otro)
         self.assertEqual(otro.get('/api/panel').status_code, 200)
         self.client.force_login(self.kardex)
         self.assertEqual(self.json('patch', f'/api/personal/{aux.pk}', {'activo': False}).json()['persona']['activo'], False)
@@ -621,7 +636,8 @@ class RecepcionTest(Base):
     def registrar(self, **datos):
         base = {'nombre': 'perez quispe juan', 'ci': '1234567', 'expedido': 'LP.', 'ru': '200012345', 'tipo': 'azul'}
         d = {**base, **datos}
-        d.setdefault('requisito', 'licenciatura' if d['tipo'] in ('naranja', 'crema_lic') else 'ts_directo')
+        if not d['tipo'].startswith('crema'):
+            d.setdefault('requisito', 'licenciatura' if d['tipo'] == 'naranja' else 'ts_directo')
         return self.json('post', '/api/recepciones', d)
 
     def test_registra_con_la_lista_de_la_guia_y_la_hora(self):
@@ -640,6 +656,14 @@ class RecepcionTest(Base):
             d = self.registrar(tipo=tipo, ru=f'20001234{i}').json()['recepcion']
             self.assertEqual(len(d['documentos']), Requisito.objects.filter(nivel_id=tipo).count())
         self.assertEqual(self.registrar(tipo='otro', ru='999999').status_code, 422)
+
+    def test_las_modalidades_no_piden_requisito_y_los_despachos_se_cuentan(self):
+        d = self.registrar(tipo='crema_ts').json()['recepcion']
+        self.assertIsNone(d['requisito'])
+        self.assertEqual(self.registrar(tipo='azul', ru='999999', requisito='').status_code, 422)
+        self.json('patch', f'/api/recepciones/{d["id"]}', {'despachado': True})
+        r = self.client.get('/api/recepciones?estado=despachado').json()
+        self.assertEqual((r['resumen']['despachados'], r['encontrados']), (1, 1))
 
     def test_revisar_con_checks_hasta_completar(self):
         d = self.registrar().json()['recepcion']
@@ -755,6 +779,214 @@ class GestionTest(Base):
         self.assertEqual(self.json('put', '/api/personal/gestion', {'gestion': None}).json()['gestion'], hoy)
 
 
+class ContactoYEtapasTest(Base):
+    """Celular al inscribirse, etapas del trámite, código de Registros y Admisiones y avisos."""
+
+    def setUp(self):
+        super().setUp()
+        self.aux = Usuario.objects.create_user('aux@kardex.test', 'clave-aux-2026', nombre='Ana Auxiliar',
+                                               rol='auxiliar', permisos=['recepcion'])
+
+    def registro(self, **extra):
+        d = {'nombre': 'Ana Quispe', 'email': 'ana@example.com', 'password': 'secreta123', 'confirmar': 'secreta123',
+             'telefono': '+591 70012345', 'acepta_contacto': True, **extra}
+        return self.json('post', '/api/registro', d)
+
+    def test_el_registro_pide_celular_valido_y_aceptar_el_contacto(self):
+        r = self.registro()
+        self.assertEqual((r.status_code, r.json()['usuario']['telefono']), (201, '70012345'))
+        u = Usuario.objects.get(email='ana@example.com')
+        self.assertIsNotNone(u.contacto_aceptado)
+        for malo in [{'telefono': ''}, {'telefono': '12345'}, {'telefono': '50012345'}, {'acepta_contacto': False}]:
+            self.client.logout()
+            self.assertEqual(self.registro(email='otra@example.com', **malo).status_code, 422, malo)
+
+    def test_mi_cuenta_cambia_el_celular_y_el_personal_no_lo_usa(self):
+        self.registro()
+        self.assertEqual(self.json('patch', '/api/cuenta', {'nombre': 'Ana Quispe', 'telefono': '78912345'}).status_code, 200)
+        self.assertEqual(self.client.get('/api/cuenta').json()['usuario']['telefono'], '78912345')
+        self.assertEqual(self.json('patch', '/api/cuenta', {'nombre': 'Ana Quispe', 'telefono': ''}).status_code, 200)
+        self.assertIsNone(Usuario.objects.get(email='ana@example.com').contacto_aceptado)  # quitó el celular
+        self.client.force_login(self.aux)
+        self.assertEqual(self.json('patch', '/api/cuenta', {'nombre': 'Ana Auxiliar', 'telefono': 'abc'}).status_code, 200)
+        self.assertEqual(Usuario.objects.get(pk=self.aux.pk).telefono, '')
+
+    def recibir(self, **extra):
+        self.client.force_login(self.aux)
+        d = {'nombre': 'perez quispe ana', 'ci': '1234567', 'expedido': 'LP', 'ru': '200012345', 'tipo': 'azul',
+             'requisito': 'ts_directo', **extra}
+        return self.json('post', '/api/recepciones', d).json()['recepcion']
+
+    def test_las_etapas_el_codigo_y_la_entrega_dejan_historial(self):
+        r = self.recibir()
+        self.assertEqual((r['etapa'], r['codigo'], len(r['movimientos'])), ('kardex', '', 1))
+        url = f'/api/recepciones/{r["id"]}'
+        d = self.json('patch', url, {'etapa': 'registros', 'codigo': 'RA-2026/0457', 'nota': 'Se envió hoy'}).json()['recepcion']
+        self.assertEqual((d['etapa'], d['codigo'], d['etapaTexto']), ('registros', 'RA-2026/0457', 'En Registros y Admisiones'))
+        self.assertEqual((d['movimientos'][0]['nota'], d['movimientos'][0]['nombre']), ('Se envió hoy', 'Ana Auxiliar'))
+        self.assertEqual(self.json('patch', url, {'etapa': 'entregado'}).status_code, 422)  # solo con la carta
+        self.assertEqual(self.json('patch', url, {'etapa': 'inventada'}).status_code, 422)
+        self.assertEqual(self.json('patch', url, {'codigo': '<script>'}).status_code, 422)
+        self.assertEqual(self.json('patch', url, {'etapa': 'listo'}).json()['recepcion']['etapa'], 'listo')
+        self.assertEqual(self.client.get('/api/recepciones?etapa=listo').json()['encontrados'], 1)
+        self.assertEqual(self.client.get('/api/recepciones?etapa=registros').json()['encontrados'], 0)
+        d = self.json('patch', url, {'despachado': True}).json()['recepcion']
+        self.assertEqual(d['etapa'], 'entregado')
+        self.assertEqual(self.json('patch', url, {'etapa': 'kardex'}).status_code, 422)  # ya entregado
+        self.assertEqual(len(d['movimientos']), 4)
+
+    def test_el_estudiante_ve_etapa_y_codigo_y_el_personal_registra_avisos(self):
+        r = self.recibir()
+        self.json('patch', f'/api/recepciones/{r["id"]}', {'etapa': 'registros', 'codigo': 'RA-1'})
+        self.registro(nombre='Ana Perez Quispe', **{'registro_universitario': '200012345'})
+        t = self.client.get('/api/mi-tramite').json()
+        e = t['recepciones'][0]
+        self.assertEqual((e['etapa'], e['codigo'], len(e['movimientos'])), ('registros', 'RA-1', 2))
+        self.assertNotIn('nombre', e['movimientos'][0])  # el estudiante no ve quién del personal lo cambió
+        # El personal toma el celular de la cuenta del estudiante y deja constancia del aviso.
+        self.client.force_login(self.aux)
+        d = self.client.get(f'/api/recepciones/{r["id"]}').json()['recepcion']
+        self.assertEqual(d['telefono'], '70012345')
+        a = self.json('post', f'/api/recepciones/{r["id"]}/avisos', {'canal': 'whatsapp', 'motivo': 'codigo'})
+        self.assertEqual(a.status_code, 201)
+        self.assertEqual(a.json()['recepcion']['avisos'][0]['nombre'], 'Ana Auxiliar')
+        self.assertEqual(self.json('post', f'/api/recepciones/{r["id"]}/avisos', {'canal': 'paloma', 'motivo': 'codigo'}).status_code, 422)
+        self.client.force_login(self.estudiante())
+        self.assertEqual(self.json('post', f'/api/recepciones/{r["id"]}/avisos', {'canal': 'whatsapp', 'motivo': 'codigo'}).status_code, 403)
+
+
+class AccesoSeparadoTest(Base):
+    """Personal con usuario y contraseña (pantalla aparte); estudiantes por su lado."""
+
+    def entrar(self, usuario, clave, ambito):
+        return self.json('post', '/api/sesion', {'email': usuario, 'password': clave, 'ambito': ambito})
+
+    def test_el_personal_ingresa_con_un_usuario_sin_correo(self):
+        self.client.force_login(self.kardex)
+        r = self.json('post', '/api/personal', {'nombre': 'Marina Gonzales', 'email': 'Marina.Gonzales', 'rol': 'consultor'})
+        self.assertEqual((r.status_code, r.json()['persona']['email']), (201, 'marina.gonzales'))
+        clave = r.json()['clave']
+        self.client.logout()
+        self.assertEqual(self.entrar('marina.gonzales', clave, 'personal').status_code, 200)
+        for malo in ['ab', 'con espacio', 'Ñandu', '-mal', 'a' * 61]:
+            self.client.force_login(self.kardex)
+            self.assertEqual(self.json('post', '/api/personal', {'nombre': 'Otra Persona', 'email': malo, 'rol': 'auxiliar'}).status_code, 422, malo)
+
+    def test_cada_cuenta_entra_por_su_pantalla(self):
+        self.client.force_login(self.kardex)
+        r = self.json('post', '/api/personal', {'nombre': 'Beca Rio', 'email': 'beca.rio', 'rol': 'becario'})
+        clave = r.json()['clave']
+        self.client.logout()
+        Usuario.objects.create_user('beca@gmail.com', 'clave-larga-2026', nombre='Beca Rio', registro_universitario='200012345')
+        # El personal por la pantalla de estudiantes: se le indica la correcta.
+        r = self.entrar('beca.rio', clave, 'estudiante')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('Personal de Kardex', r.json()['message'])
+        self.assertNotIn('_auth_user_id', self.client.session)
+        # Un estudiante por la pantalla del personal: error genérico.
+        r = self.entrar('beca@gmail.com', 'clave-larga-2026', 'personal')
+        self.assertEqual((r.status_code, r.json()['message']), (400, 'Usuario o contraseña incorrectos.'))
+        # Cada una por la suya: dos cuentas distintas de la misma persona.
+        self.assertEqual(self.entrar('beca.rio', clave, 'personal').json()['usuario']['rol'], 'becario')
+        self.client.logout()
+        self.assertEqual(self.entrar('beca@gmail.com', 'clave-larga-2026', 'estudiante').json()['usuario']['rol'], 'estudiante')
+
+    @override_settings(GOOGLE_CLIENT_ID='cliente.apps.googleusercontent.com')
+    def test_un_correo_del_personal_no_se_usa_para_google(self):
+        Usuario.objects.create_user('beca@gmail.com', 'clave-larga-2026', nombre='Beca', rol='becario')
+        datos = {'sub': 'g-9', 'email': 'beca@gmail.com', 'email_verified': True, 'name': 'Beca'}
+        with patch('folder.google.verificar', return_value=datos):
+            r = self.json('post', '/api/sesion/google', {'credential': 'x'})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn('personal de Kardex', r.json()['message'])
+
+
+class GoogleTest(Base):
+    """Ingreso con Google: se reemplaza la verificación para no llamar a Google."""
+
+    def verificado(self, **datos):
+        base = {'sub': 'g-123', 'email': 'ana@gmail.com', 'email_verified': True, 'name': 'Ana Quispe Mamani'}
+        return patch('folder.google.verificar', return_value={**base, **datos})
+
+    def entrar(self, **extra):
+        return self.json('post', '/api/sesion/google', {'credential': 'x', **extra})
+
+    @override_settings(GOOGLE_CLIENT_ID='cliente.apps.googleusercontent.com')
+    def test_crea_la_cuenta_de_estudiante_y_la_siguiente_vez_ingresa(self):
+        with self.verificado():
+            r = self.entrar(ru='200012345')
+        self.assertEqual(r.status_code, 201)
+        u = r.json()['usuario']
+        self.assertEqual((u['rol'], u['registroUniversitario'], u['nombre']), ('estudiante', '200012345', 'Ana Quispe Mamani'))
+        self.assertFalse(Usuario.objects.get(email='ana@gmail.com').has_usable_password())
+        self.assertEqual(self.client.get('/api/sesion').json()['usuario']['email'], 'ana@gmail.com')
+        self.client.logout()
+        with self.verificado():
+            self.assertEqual(self.entrar().status_code, 200)
+        self.assertEqual(Usuario.objects.filter(google_sub='g-123').count(), 1)
+
+    @override_settings(GOOGLE_CLIENT_ID='cliente.apps.googleusercontent.com')
+    def test_rechaza_comprobantes_malos_correos_sin_verificar_y_cuentas_existentes(self):
+        with patch('folder.google.verificar', side_effect=ValueError('mal')):
+            self.assertEqual(self.entrar().status_code, 400)
+        with self.verificado(email_verified=False):
+            self.assertEqual(self.entrar().status_code, 400)
+        Usuario.objects.create_user('ana@gmail.com', 'clave-larga-2026', nombre='Otra Ana')
+        with self.verificado():
+            r = self.entrar()
+        self.assertEqual(r.status_code, 409)  # no se une sola a una cuenta con contraseña
+        self.assertFalse(Usuario.objects.filter(google_sub='g-123').exists())
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    @override_settings(GOOGLE_CLIENT_ID='cliente.apps.googleusercontent.com')
+    def test_el_personal_no_ingresa_con_google(self):
+        Usuario.objects.filter(pk=self.kardex.pk).update(google_sub='g-123')
+        with self.verificado():
+            self.assertEqual(self.entrar().status_code, 403)
+
+    def test_sin_id_de_cliente_no_hay_google(self):
+        self.assertIsNone(self.client.get('/api/sesion').json()['googleClientId'])
+        self.assertEqual(self.entrar().status_code, 404)
+        with override_settings(GOOGLE_CLIENT_ID='cliente.apps.googleusercontent.com'):
+            self.assertEqual(self.client.get('/api/sesion').json()['googleClientId'], 'cliente.apps.googleusercontent.com')
+
+
+class MiTramiteTest(Base):
+    """El estudiante ve lo que Kardex registró de su folder (lo actualiza el personal)."""
+
+    def crear(self, nombre='PEREZ QUISPE JUAN', ru='200012345', tipo='azul'):
+        return Recepcion.objects.create(
+            nombre=nombre, ci='1234567', expedido='LP', ru=ru, tipo=tipo, recibido=timezone.now(), registrado_nombre='Aux',
+            documentos=[{'codigo': 'a', 'titulo': 'Carta', 'estado': 'entregado'}, {'codigo': 'b', 'titulo': 'Foto', 'estado': 'falta'}])
+
+    def estudiante_con(self, nombre, ru):
+        u = Usuario.objects.create_user('est@x.com', 'clave-larga-2026', nombre=nombre, registro_universitario=ru)
+        self.client.force_login(u)
+
+    def test_ve_su_recepcion_y_se_actualiza_con_lo_que_hace_el_personal(self):
+        r = self.crear()
+        self.estudiante_con('Juan Perez Quispe', 'R.U. 200012345')
+        d = self.client.get('/api/mi-tramite').json()['recepciones']
+        self.assertEqual((len(d), d[0]['faltan'], d[0]['despachado']), (1, 1, None))
+        r.documentos[1]['estado'] = 'entregado'
+        r.despachado = timezone.now()
+        r.save()
+        d = self.client.get('/api/mi-tramite').json()['recepciones'][0]
+        self.assertEqual((d['faltan'], d['completo']), (0, True))
+        self.assertIsNotNone(d['despachado'])
+
+    def test_no_ve_la_recepcion_de_otra_persona(self):
+        self.crear()
+        self.estudiante_con('Maria Lopez Rojas', '200012345')  # mismo R.U., otro nombre
+        self.assertEqual(self.client.get('/api/mi-tramite').json()['recepciones'], [])
+
+    def test_sin_ru_lo_avisa_y_pide_sesion(self):
+        self.estudiante_con('Juan Perez Quispe', '')
+        self.assertTrue(self.client.get('/api/mi-tramite').json()['sinRu'])
+        self.client.logout()
+        self.assertEqual(self.client.get('/api/mi-tramite').status_code, 401)
+
+
 class InscritosTest(Base):
     FILAS = [
         {'ci': '1234567', 'ru': '200012345', 'nombre': 'perez quispe juan', 'materias': 'TGR-956', 'gestion': 'II 2026'},
@@ -772,8 +1004,14 @@ class InscritosTest(Base):
         self.assertEqual((r.status_code, r.json()['total'], r.json()['omitidas']), (200, 2, 1))
         self.client.force_login(aux)
         self.assertEqual(self.client.get('/api/inscritos').json()['total'], 2)
-        self.assertEqual(self.client.get('/api/inscritos/buscar?ci=1234567').json()['inscrito']['nombre'], 'PEREZ QUISPE JUAN')
-        self.assertIsNone(self.client.get('/api/inscritos/buscar?ci=999').json()['inscrito'])
+        nombres = lambda q: [x['nombre'] for x in self.client.get('/api/inscritos/buscar', {'q': q}).json()['inscritos']]
+        for q in ['1234567', '2000123', 'juan perez', 'QUISPE']:
+            self.assertEqual(nombres(q), ['PEREZ QUISPE JUAN'], q)
+        self.assertEqual((nombres('99999'), nombres('12')), ([], []))  # sin coincidencias o muy corto
+        becario = Usuario.objects.create_user('beca@kardex.test', 'clave-beca-2026', nombre='Beca', rol='becario',
+                                              permisos=['informes'])
+        self.client.force_login(becario)
+        self.assertEqual(nombres('mamani'), ['MAMANI ROJAS ANA'])
         self.client.force_login(self.kardex)
         self.json('post', '/api/personal/inscritos', {'filas': self.FILAS[:1]})  # reemplaza
         self.assertEqual(Inscrito.objects.count(), 1)
@@ -781,7 +1019,7 @@ class InscritosTest(Base):
 
     def test_sin_permiso_no_se_busca(self):
         self.client.force_login(self.estudiante())
-        self.assertEqual(self.client.get('/api/inscritos/buscar?ci=1234567').status_code, 403)
+        self.assertEqual(self.client.get('/api/inscritos/buscar?q=1234567').status_code, 403)
         self.client.force_login(self.kardex)
         self.assertEqual(self.json('post', '/api/personal/inscritos', {'filas': []}).status_code, 422)
 

@@ -8,7 +8,7 @@ from django.http import JsonResponse
 
 from .. import calculos
 from ..forms import ColacionForm, NotaForm
-from ..models import CambioGuia, Carta, Colacion, Requisito, Seguimiento, Usuario
+from ..models import CambioGuia, Carta, Colacion, Recepcion, Requisito, Seguimiento, Usuario
 from ..permisos import ErrorApi, api
 from .validar import cuerpo, formulario, iso
 
@@ -91,6 +91,10 @@ def panel(request):
         if f['pausa'] and f['pausa'].motivo in motivos:
             motivos[f['pausa'].motivo] += 1
     cartas = dict(Carta.objects.values_list('tipo').annotate(total=Count('id')))
+    # Folders que recibió el auxiliar en la ventanilla, por trámite (no depende de las cuentas de estudiantes).
+    recibidos = dict(Recepcion.objects.values_list('tipo').annotate(total=Count('id')))
+    despachados = dict(Recepcion.objects.filter(despachado__isnull=False).values_list('tipo')
+                       .annotate(total=Count('id')))
 
     def tencias(estado):
         return sum(1 for f in filas if f['tencia'] and f['tencia']['estado'] == estado)
@@ -110,6 +114,8 @@ def panel(request):
         'etapas': [{'clave': k, 'texto': NIVELES_LARGO[k], 'total': etapas[k]} for k in NIVELES_LARGO],
         'motivos': [{'clave': k, 'texto': t, 'total': motivos[k]} for k, t in Seguimiento.MOTIVOS.items()],
         'cartas': [{'clave': k, 'texto': t, 'total': cartas.get(k, 0)} for k, t in Carta.TIPOS.items()],
+        'recepciones': [{'clave': k, 'texto': t, 'recibidos': recibidos.get(k, 0), 'despachados': despachados.get(k, 0)}
+                        for k, t in Recepcion.TIPOS.items()],
         # Aviso si la cuenta todavía usa la contraseña de ejemplo o la que le dio el técnico.
         'claveInicial': (request.user.debe_cambiar_clave
                          or request.user.check_password(settings.CLAVE_KARDEX_EJEMPLO)),

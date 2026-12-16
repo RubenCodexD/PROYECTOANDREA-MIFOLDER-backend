@@ -145,6 +145,9 @@ Cuentas de estudiantes y del personal de Kardex.
 | `is_active` | bool | `true` por defecto. `false` = el técnico desactivó la cuenta: no puede ingresar y pierde su sesión. |
 | `cargo_texto` | varchar(80) | Opcional: cómo sale su cargo en el pie (por ejemplo "Consultora Kardex"). Vacío = el nombre del cargo. |
 | `debe_cambiar_clave` | bool | `true` cuando el técnico le dio la contraseña; vuelve a `false` cuando la persona la cambia. |
+| `telefono` | varchar(20) | Celular de 8 dígitos (sin +591) para avisarle de su trámite. Vacío si no lo escribió. |
+| `contacto_aceptado` | datetime | Cuándo aceptó que Kardex lo contacte. NULL si no. |
+| `google_sub` | varchar(64) | **Único**, puede ser NULL. Identificador de su cuenta de Google si ingresa con Google (solo estudiantes). |
 | `creado` | datetime | Fecha de registro. |
 
 ### `folder_avance` (modelo `Avance`)
@@ -246,6 +249,15 @@ Folders recibidos en Kardex. Los registra el auxiliar de Kardex; el técnico ve 
 | `actualizado` | datetime | Última revisión. |
 | `requisito` | varchar(20) | `ts_monografia`, `ts_directo` o `licenciatura` (lo confirmado al recibir). |
 | `despachado`, `despachado_nombre` | datetime, varchar(120) | Cuándo se entregó con carta de conformidad y quién. |
+| `etapa` | varchar(20) | Dónde está el trámite: `kardex` (por defecto), `registros`, `vicerrectorado`, `listo` (volvió a Kardex: puede recogerlo) o `entregado` (solo al despachar con la carta). |
+| `codigo_seguimiento` | varchar(40) | Código que da Registros y Admisiones (puede estar vacío). |
+| `telefono` | varchar(20) | Celular de contacto anotado en la recepción; vacío = se usa el de la cuenta del estudiante. |
+
+### `folder_movimientorecepcion` (modelo `MovimientoRecepcion`) y `folder_avisorecepcion` (modelo `AvisoRecepcion`)
+Historial de cada recepción. `folder_movimientorecepcion`: un renglón por cada cambio de etapa o de código
+(`recepcion_id`, `etapa`, `codigo`, `nota`, `nombre` de quien lo hizo, `creado`). `folder_avisorecepcion`: cada vez
+que alguien del personal avisó al estudiante (`canal` whatsapp, correo o llamada; `motivo` codigo, recoger u otro;
+`nombre`, `creado`). Se borran junto con la recepción.
 
 ### `folder_logokardex` (modelo `LogoKardex`)
 Logo propio de Kardex (una sola fila, `id = 1`). Si no hay fila, se muestra el logo que trae la página.

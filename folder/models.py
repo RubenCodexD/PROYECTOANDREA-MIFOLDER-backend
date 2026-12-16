@@ -64,6 +64,11 @@ class Usuario(AbstractBaseUser):
     cargo_texto = models.CharField('Cargo (como sale en el pie)', max_length=80, blank=True)
     # True cuando el técnico le dio una contraseña: se le pide cambiarla en "Mi cuenta".
     debe_cambiar_clave = models.BooleanField(default=False)
+    # Identificador de la cuenta de Google con la que ingresa (solo estudiantes). None = sin Google.
+    google_sub = models.CharField(max_length=64, null=True, blank=True, unique=True, default=None)
+    # Celular (8 dígitos, sin +591) para que Kardex avise de su trámite, y cuándo aceptó que lo contacten.
+    telefono = models.CharField('Celular', max_length=20, blank=True)
+    contacto_aceptado = models.DateTimeField(null=True, blank=True)
     creado = models.DateTimeField(auto_now_add=True)
 
     USERNAME_FIELD = 'email'
@@ -296,10 +301,21 @@ class Recepcion(models.Model):
         'ts_directo': 'Técnico Superior directo, sin monografía (venció todo 8º semestre)',
         'licenciatura': 'Licenciatura (venció todo, incluido Taller de Grado II)',
     }
+    # Las modalidades (folders crema) no preguntan qué venció: eso ya se vio en el primer folder.
     REQUISITOS_POR_TIPO = {
-        'azul': ['ts_monografia', 'ts_directo'], 'crema_ts': ['ts_monografia', 'ts_directo'],
-        'naranja': ['licenciatura'], 'crema_lic': ['licenciatura'],
+        'azul': ['ts_monografia', 'ts_directo'], 'naranja': ['licenciatura'],
+        'crema_ts': [], 'crema_lic': [],
     }
+
+    # Dónde está el trámite después de recibirlo. "entregado" solo se marca al despachar con la carta.
+    ETAPAS = {
+        'kardex': 'En Kardex',
+        'registros': 'En Registros y Admisiones',
+        'vicerrectorado': 'En Vicerrectorado u otra oficina',
+        'listo': 'Volvió a Kardex: puede recogerlo',
+        'entregado': 'Entregado al estudiante',
+    }
+    ETAPAS_EDITABLES = ['kardex', 'registros', 'vicerrectorado', 'listo']
 
     nombre = models.CharField('Apellidos y nombres', max_length=160)
     ci = models.CharField('C.I.', max_length=20)
@@ -313,6 +329,9 @@ class Recepcion(models.Model):
     requisito = models.CharField(max_length=20, blank=True)  # clave de REQUISITOS
     despachado = models.DateTimeField(null=True, blank=True)  # cuándo se entregó con conformidad
     despachado_nombre = models.CharField(max_length=120, blank=True)
+    etapa = models.CharField(max_length=20, default='kardex')  # clave de ETAPAS
+    codigo_seguimiento = models.CharField('Código de Registros y Admisiones', max_length=40, blank=True)
+    telefono = models.CharField('Celular de contacto', max_length=20, blank=True)  # vacío = el de su cuenta
     recibido = models.DateTimeField('Hora de recepción')
     completo_desde = models.DateTimeField(null=True, blank=True)  # cuando quedó todo revisado
     registrado_por = models.ForeignKey(Usuario, null=True, on_delete=models.SET_NULL, related_name='recepciones')
@@ -331,6 +350,33 @@ class Recepcion(models.Model):
     @property
     def completo(self):
         return bool(self.documentos) and self.faltan == 0
+
+
+class MovimientoRecepcion(models.Model):
+    """Historial del trámite: cada cambio de etapa o de código, con quién lo hizo."""
+    recepcion = models.ForeignKey(Recepcion, on_delete=models.CASCADE, related_name='movimientos')
+    etapa = models.CharField(max_length=20)
+    codigo = models.CharField(max_length=40, blank=True)
+    nota = models.CharField(max_length=200, blank=True)
+    nombre = models.CharField('Quién', max_length=120)
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-creado', '-id']
+
+
+class AvisoRecepcion(models.Model):
+    """Registro de cada vez que el personal avisó al estudiante (WhatsApp, correo o llamada)."""
+    CANALES = {'whatsapp': 'WhatsApp', 'correo': 'Correo', 'llamada': 'Llamada'}
+    MOTIVOS = {'codigo': 'Su código de seguimiento', 'recoger': 'Venir a recoger su folder', 'otro': 'Otro aviso'}
+    recepcion = models.ForeignKey(Recepcion, on_delete=models.CASCADE, related_name='avisos')
+    canal = models.CharField(max_length=20)
+    motivo = models.CharField(max_length=20)
+    nombre = models.CharField('Quién avisó', max_length=120)
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-creado', '-id']
 
 
 class LogoKardex(models.Model):

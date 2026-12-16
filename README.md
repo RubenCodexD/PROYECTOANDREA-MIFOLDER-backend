@@ -117,6 +117,7 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | --- | --- | --- |
 | `GET /api/sesion` | todos | Quién inició sesión y los motivos de pausa. |
 | `POST /api/sesion` · `DELETE /api/sesion` | todos | Ingresar · salir. |
+| `POST /api/sesion/google` | todos | Ingresar o crear la cuenta de estudiante con Google (manda el comprobante de Google y, si se leyó del récord, el R.U.). Solo si `GOOGLE_CLIENT_ID` está puesto. |
 | `POST /api/registro` | todos | Crear cuenta de estudiante. |
 | `GET` / `PATCH /api/cuenta` · `POST /api/cuenta/clave` | con sesión | Mis datos · cambiar contraseña. |
 | `GET /api/catalogo` | todos | La guía, el proceso, la versión de cada folder y la fecha de colación. |
@@ -124,6 +125,8 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | `POST /api/cartas` | todos | Contar una carta generada (solo el tipo). |
 | `GET` / `PUT /api/avance` | con sesión | Mi avance. |
 | `POST /api/seguimiento` | con sesión | Pausar o retomar mi trámite. |
+| `POST /api/recepciones/<id>/avisos` | permiso `recepcion` | Deja constancia de que el personal avisó al estudiante (WhatsApp, correo o llamada). |
+| `GET /api/mi-tramite` | con sesión | Lo que Kardex registró en recepción del folder del estudiante (se une por R.U. y nombre). |
 | `GET /api/panel?buscar=&pagina=` | permiso `ver_panel` | Estadísticas, seguimiento (50 por página) y últimos cambios de la guía. |
 | `GET /api/panel/estudiantes/<id>` | permiso `ver_panel` | Ficha e historial de un estudiante. |
 | `POST /api/panel/estudiantes/<id>/notas` | permiso `notas` | Nota en el historial (queda con el nombre de quien la escribió). |
@@ -137,7 +140,7 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | `PUT /api/personal/gestion` | técnico | Año que sale en el pie (`null` = año actual). |
 | `GET /api/logo-kardex` | todos | Logo propio de Kardex (404 si usa el de la página). |
 | `PUT` · `DELETE /api/personal/logo` | técnico | Cambiar el logo (PNG, JPG o WebP, máximo 600 KB) · volver al original. |
-| `GET /api/inscritos` · `GET /api/inscritos/buscar?ci=` | permiso `recepcion` | Cuántos hay cargados · buscar un estudiante por C.I. |
+| `GET /api/inscritos` · `GET /api/inscritos/buscar?q=` | permiso `recepcion` o `informes` | Cuántos hay cargados · sugerencias por C.I., R.U. o nombre (máximo 8). |
 | `POST` · `DELETE /api/personal/inscritos` | técnico | Cargar (reemplaza) o borrar la lista de inscritos. |
 | `GET` · `POST /api/recepciones` | permiso `recepcion` | Lista (buscar, tipo, estado) · registrar un folder recibido (la hora queda guardada). |
 | `GET` · `PATCH` · `DELETE /api/recepciones/<id>` | permiso `recepcion` | Ver · revisar con checks y observaciones · borrar (solo el técnico). |
@@ -176,8 +179,16 @@ cambia cada gestión, pero las pantallas son las mismas: solo se crean o desacti
 | **Consultor(a)** | Igual: la técnica crea su cuenta (cargo "Consultor(a) de Kardex"). | **Actas y memorándums de defensa**: sube el Excel (hoja DATOS) y descarga el acta y los memos en Word (.zip) o la planilla en Excel. | Sí. Al crearlo ya viene marcado: actas y memorándums. |
 | **Becarios** | Igual: la técnica crea una cuenta para cada becario (cargo "Becario(a) de Kardex"). | **Informes técnicos TUS**: sube el récord y se llenan solos nombre, C.I., expedido, R.U., tipo (1 o 2 planes) y las gestiones; descarga el Word. | Sí. Al crearlo ya viene marcado: informes técnicos TUS. |
 
+**Personal y estudiantes son cuentas distintas.** El personal ingresa con **usuario y contraseña** en
+`/personal/ingresar` (sin Google ni registro). Los estudiantes ingresan o se inscriben en `/ingresar` y
+`/registro` (con Google o con correo). Cada pantalla rechaza el otro tipo de cuenta. Si un becario también
+hace su trámite, tiene **dos cuentas**: la de becario (usuario y contraseña de la técnica) y su cuenta de
+estudiante (su Google). Por eso el usuario del personal **no debe ser** el Gmail con el que la persona ingresa
+como estudiante; un usuario sin `@` nunca choca con el correo de un estudiante.
+
 Pasos para cada persona nueva:
-1. Ingresa a **https://(la página)/ingresar** con el correo que le dio la técnica y la contraseña temporal.
+1. Ingresa a **https://(la página)/personal/ingresar** (pantalla **aparte** de la de estudiantes) con el
+   **usuario** que le dio la técnica (por ejemplo `marina.gonzales`, sin espacios) y la contraseña temporal.
 2. La página la lleva a **Mi cuenta** para cambiar esa contraseña (solo ella la sabrá).
 3. Desde el menú **Kardex** usa sus herramientas.
 
@@ -198,15 +209,45 @@ el **historial del personal** (quién creó cada cuenta y cambió permisos) y qu
 
 1. **La técnica** sube la *Lista de estudiantes inscritos con asignaturas tomadas* (.xlsx) en
    **Kardex → Recepción de folders**. Al subir otra, reemplaza a la anterior.
-2. **El auxiliar** busca por C.I. y se llenan el nombre y el R.U. (también puede leer el récord o
-   escribir a mano).
-3. Antes de registrar, una ventana pide confirmar qué venció el estudiante: todo 6º (Técnico Superior
-   **con monografía**), todo 8º (Técnico Superior **directo**) o todo incluido Taller de Grado II
-   (Licenciatura). Queda guardado en la recepción.
+2. **El auxiliar** escribe C.I., R.U. o nombre: aparecen sugerencias y al elegir se llenan los datos
+   (también puede leer el récord o escribir a mano). Los becarios usan el mismo buscador en los
+   informes TUS.
+3. En Técnico Superior y Licenciatura, antes de registrar una ventana pide confirmar qué venció el
+   estudiante: todo 6º (Técnico Superior **con monografía**), todo 8º (**directo**) o todo incluido
+   Taller de Grado II (Licenciatura). Las **modalidades** se registran sin esa ventana.
 4. En la revisión puede ver la **imagen de ejemplo** de cada documento.
-5. Para entregar: **Carta de conformidad (PDF)**, la firma el estudiante y se marca **despachado**.
-6. **Descargar en Excel**: C.I., R.U., nombre, fecha y hora de recepción, quién recibió, trámite,
+5. Para entregar: **Carta de conformidad (PDF)**. Pregunta el año de gestión del estudiante, lleva solo
+   su firma y puede marcar el folder como **despachado**; en la lista se ve el estado y el trámite.
+6. **Seguimiento del trámite** (en el detalle de la recepción). Después de recibir el folder, el personal anota
+   la **etapa**: En Kardex → En Registros y Admisiones → En Vicerrectorado u otra oficina → **Volvió a Kardex:
+   puede recogerlo** → Entregado (esta última se marca sola al despachar con la carta). También anota el **código
+   que da Registros y Admisiones**. El estudiante lo ve en su cuenta (línea de tiempo, código y un aviso en todas
+   las páginas cuando ya puede recoger su folder). Cada cambio queda en el historial con quién lo hizo.
+7. **Avisar por WhatsApp.** Cualquier persona con permiso de recepción pulsa **WhatsApp: su código** o
+   **WhatsApp: venir a recoger**: se abre WhatsApp con el mensaje y el celular listos (el del estudiante en su
+   cuenta o el que se anote en la recepción) y esa persona lo envía. El sistema solo deja constancia de quién avisó y
+   cuándo; no envía mensajes solo. El celular se pide al inscribirse (con consentimiento) y, a quien entra con
+   Google, en una ventana la primera vez.
+8. **Descargar en Excel**: C.I., R.U., nombre, fecha y hora de recepción, quién recibió, trámite,
    requisito, estado y despacho (con filtros por fecha, tipo y estado).
+
+## Ingreso con Google (opcional)
+
+Los estudiantes pueden crear su cuenta o ingresar con **Continuar con Google**. El personal de Kardex
+**no** ingresa por aquí: sigue con su contraseña.
+
+1. En https://console.cloud.google.com/apis/credentials crea un **ID de cliente de OAuth** tipo
+   *Aplicación web* (conviene hacerlo con un correo de Kardex, no personal, para que no se pierda al
+   cambiar la gestión).
+2. En *Orígenes autorizados de JavaScript* agrega `http://localhost:5173` y la dirección de la página en
+   producción (con `https://`).
+3. Copia el ID (termina en `.apps.googleusercontent.com`) en `GOOGLE_CLIENT_ID` del `.env` del backend.
+   Sin ese valor el botón no aparece y todo lo demás sigue igual.
+
+El servidor verifica el comprobante de Google (firma, vencimiento y que sea para este ID); no recibe la
+contraseña de Google. Si ya existe una cuenta con ese correo y contraseña, Google **no** se une sola a
+ella (se pide ingresar con la contraseña): así nadie toma una cuenta registrando un correo ajeno.
+La pantalla debe estar en **https** en producción; el frontend ya permite los dominios de Google en su CSP.
 
 ## Base de datos
 
