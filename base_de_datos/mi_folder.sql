@@ -133,10 +133,11 @@ INSERT INTO "django_migrations" VALUES(23,'folder','0008_ajuste','2026-12-13 16:
 INSERT INTO "django_migrations" VALUES(24,'folder','0009_google','2026-12-15 16:10:00.000000');
 INSERT INTO "django_migrations" VALUES(25,'folder','0010_telefono_etapas_avisos','2026-12-15 16:30:00.000000');
 INSERT INTO "django_migrations" VALUES(26,'folder','0011_quitar_enlace_seguimiento','2026-12-15 17:00:00.000000');
+INSERT INTO "django_migrations" VALUES(27,'folder','0012_aviso_nota','2026-12-16 12:00:00.000000');
 CREATE TABLE "django_session" ("session_key" varchar(40) NOT NULL PRIMARY KEY, "session_data" text NOT NULL, "expire_date" datetime NOT NULL);
 CREATE TABLE "folder_ajuste" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "gestion" smallint unsigned NULL CHECK ("gestion" >= 0));
 CREATE TABLE "folder_avance" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "nivel" varchar(20) NOT NULL, "marcados" text NOT NULL CHECK ((JSON_VALID("marcados") OR "marcados" IS NULL)), "no_aplica" text NOT NULL CHECK ((JSON_VALID("no_aplica") OR "no_aplica" IS NULL)), "tramite" text NOT NULL CHECK ((JSON_VALID("tramite") OR "tramite" IS NULL)), "fechas" text NOT NULL CHECK ((JSON_VALID("fechas") OR "fechas" IS NULL)), "actualizado" datetime NOT NULL, "usuario_id" bigint NOT NULL UNIQUE REFERENCES "folder_usuario" ("id") DEFERRABLE INITIALLY DEFERRED);
-CREATE TABLE "folder_avisorecepcion" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "canal" varchar(20) NOT NULL, "motivo" varchar(20) NOT NULL, "nombre" varchar(120) NOT NULL, "creado" datetime NOT NULL, "recepcion_id" bigint NOT NULL REFERENCES "folder_recepcion" ("id") DEFERRABLE INITIALLY DEFERRED);
+CREATE TABLE "folder_avisorecepcion" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "canal" varchar(20) NOT NULL, "motivo" varchar(20) NOT NULL, "nota" varchar(300) NOT NULL, "nombre" varchar(120) NOT NULL, "creado" datetime NOT NULL, "recepcion_id" bigint NOT NULL REFERENCES "folder_recepcion" ("id") DEFERRABLE INITIALLY DEFERRED);
 CREATE TABLE "folder_cambioguia" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "nombre" varchar(120) NOT NULL, "nivel" varchar(20) NOT NULL, "version" integer unsigned NOT NULL CHECK ("version" >= 0), "resumen" text NOT NULL, "creado" datetime NOT NULL, "usuario_id" bigint NULL REFERENCES "folder_usuario" ("id") DEFERRABLE INITIALLY DEFERRED);
 CREATE TABLE "folder_cambiopersonal" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "nombre" varchar(120) NOT NULL, "persona_nombre" varchar(120) NOT NULL, "resumen" text NOT NULL, "creado" datetime NOT NULL, "persona_id" bigint NULL REFERENCES "folder_usuario" ("id") DEFERRABLE INITIALLY DEFERRED, "usuario_id" bigint NULL REFERENCES "folder_usuario" ("id") DEFERRABLE INITIALLY DEFERRED);
 CREATE TABLE "folder_cargainscritos" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT, "archivo" varchar(200) NOT NULL, "total" integer unsigned NOT NULL CHECK ("total" >= 0), "cargado" datetime NOT NULL, "cargado_nombre" varchar(120) NOT NULL);
@@ -211,7 +212,7 @@ CREATE INDEX "django_session_expire_date_a5c62663" ON "django_session" ("expire_
 CREATE INDEX "folder_avisorecepcion_recepcion_id_ebc8b499" ON "folder_avisorecepcion" ("recepcion_id");
 CREATE INDEX "folder_movimientorecepcion_recepcion_id_3c34964c" ON "folder_movimientorecepcion" ("recepcion_id");
 DELETE FROM "sqlite_sequence";
-INSERT INTO "sqlite_sequence" VALUES('django_migrations',26);
+INSERT INTO "sqlite_sequence" VALUES('django_migrations',27);
 INSERT INTO "sqlite_sequence" VALUES('django_content_type',20);
 INSERT INTO "sqlite_sequence" VALUES('auth_permission',80);
 INSERT INTO "sqlite_sequence" VALUES('auth_group',0);

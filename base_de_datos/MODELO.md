@@ -256,8 +256,8 @@ Folders recibidos en Kardex. Los registra el auxiliar de Kardex; el técnico ve 
 ### `folder_movimientorecepcion` (modelo `MovimientoRecepcion`) y `folder_avisorecepcion` (modelo `AvisoRecepcion`)
 Historial de cada recepción. `folder_movimientorecepcion`: un renglón por cada cambio de etapa o de código
 (`recepcion_id`, `etapa`, `codigo`, `nota`, `nombre` de quien lo hizo, `creado`). `folder_avisorecepcion`: cada vez
-que alguien del personal avisó al estudiante (`canal` whatsapp, correo o llamada; `motivo` codigo, recoger u otro;
-`nombre`, `creado`). Se borran junto con la recepción.
+que alguien del personal avisó al estudiante o anotó algo sobre su comunicación (`canal` whatsapp, correo, llamada o
+presencial; `motivo` codigo, recoger, otro, volvio u observacion; `nota` opcional; `nombre`, `creado`). Se borran junto con la recepción.
 
 ### `folder_logokardex` (modelo `LogoKardex`)
 Logo propio de Kardex (una sola fila, `id = 1`). Si no hay fila, se muestra el logo que trae la página.

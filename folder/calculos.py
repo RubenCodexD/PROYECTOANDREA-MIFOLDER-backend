@@ -21,7 +21,7 @@ def porcentaje(avance, requisitos_del_nivel):
 
 
 def tencia(avance, indice):
-    """Estado de la tencia (o de cualquier documento que vence): vigente, por_vencer o vencida."""
+    """Estado de la tenencia de documentos (o de cualquier documento que vence): vigente, por_vencer o vencida."""
     for clave, fecha in avance.fechas.items():
         partes = clave.split(':')
         r = indice.get((partes[1], partes[2])) if len(partes) == 3 else None

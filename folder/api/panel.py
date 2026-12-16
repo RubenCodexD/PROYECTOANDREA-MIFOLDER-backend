@@ -10,6 +10,7 @@ from .. import calculos
 from ..forms import ColacionForm, NotaForm
 from ..models import CambioGuia, Carta, Colacion, Recepcion, Requisito, Seguimiento, Usuario
 from ..permisos import ErrorApi, api
+from .recepcion import recepciones_de
 from .validar import cuerpo, formulario, iso
 
 NIVELES_CORTO = {'azul': 'Azul', 'naranja': 'Naranja', 'crema_ts': 'Crema T.S.', 'crema_lic': 'Crema Lic.'}
@@ -141,7 +142,11 @@ def estudiante(request, pk):
     fila = calculos.fila_estudiante(u, por_nivel, indice)
     return JsonResponse({
         'estudiante': {'id': u.id, 'nombre': u.nombre, 'email': u.email,
-                       'registroUniversitario': u.registro_universitario, 'creado': iso(u.creado)},
+                       'registroUniversitario': u.registro_universitario, 'creado': iso(u.creado),
+                       'celular': u.telefono if u.contacto_aceptado else '',
+                       'recepciones': [{'id': r.id, 'tipoNombre': Recepcion.TIPOS.get(r.tipo, r.tipo),
+                                        'etapaTexto': Recepcion.ETAPAS.get(r.etapa, r.etapa),
+                                        'despachado': iso(r.despachado)} for r in recepciones_de(u)]},
         'fila': fila_json(fila, NIVELES_LARGO),
         'historial': [
             {'id': s.id, 'creado': iso(s.creado), 'autor': s.autor, 'autorNombre': s.autor_nombre or None,

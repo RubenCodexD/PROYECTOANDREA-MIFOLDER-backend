@@ -13,7 +13,7 @@ sesión y la protección CSRF funcionan sin CORS.
   vencen y la etapa de su trámite. Pueden avisar a Kardex que pausaron su trámite y por qué.
 - **Personal de Kardex:** edita la guía de requisitos (todos ven el cambio) y ve un panel con
   estadísticas y el **seguimiento** de cada estudiante: quién pausó su trámite, quién no avanza
-  hace más de 30 días y a quién se le venció la tencia. También deja notas, da contraseñas nuevas
+  hace más de 30 días y a quién se le venció la tenencia de documentos. También deja notas, da contraseñas nuevas
   y pone la **fecha límite del acto de colación**.
 
 ## Cómo correrlo en tu computadora
@@ -100,7 +100,7 @@ python manage.py test
 | `folder/permisos.py` | Quién entra a cada dirección (`@api(...)`) y el límite de pedidos por minuto. |
 | `folder/models.py` | Las tablas como clases de Python. |
 | `folder/forms.py` | Validación de formularios (registro, contraseñas, notas, colación). |
-| `folder/calculos.py` | Las cuentas del panel: avance, vencimiento de la tencia, estudiantes "estancados". |
+| `folder/calculos.py` | Las cuentas del panel: avance, vencimiento de la tenencia de documentos, estudiantes "estancados". |
 | `folder/datos/catalogo.json` | Los 38 requisitos iniciales. `cargar_guia` los carga solo la primera vez. |
 | `folder/migrations/` | Cómo se crean las tablas (las genera Django con `makemigrations`). |
 | `folder/tests.py` | Pruebas automáticas de la API. |

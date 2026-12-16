@@ -24,10 +24,21 @@ CODIGO = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ./_-]{0,39}')
 
 
 def cuenta_de(r):
-    """La cuenta de estudiante de esta recepción (mismo R.U. y al menos dos palabras del nombre), si existe."""
+    """La cuenta de estudiante de esta recepción, si existe. Es para el personal (que ya ve esos datos):
+    mismo R.U. y al menos una palabra del nombre en común, así un error de tipeo en el nombre no la pierde.
+    (El estudiante, en cambio, necesita dos palabras para ver su trámite: ver `mi_tramite`.)"""
     return next((u for u in Usuario.objects.filter(rol='estudiante', registro_universitario__contains=r.ru)
                  if re.sub(r'\D', '', u.registro_universitario) == r.ru
-                 and len(palabras_de(u.nombre) & palabras_de(r.nombre)) >= 2), None)
+                 and palabras_de(u.nombre) & palabras_de(r.nombre)), None)
+
+
+def recepciones_de(u):
+    """Las recepciones de Kardex que corresponden a esta cuenta de estudiante (mismo criterio que `cuenta_de`)."""
+    ru = re.sub(r'\D', '', u.registro_universitario or '')
+    if not ru:
+        return []
+    mias = palabras_de(u.nombre)
+    return [r for r in Recepcion.objects.filter(ru=ru) if mias & palabras_de(r.nombre)]
 
 
 def telefono_de(r):
@@ -76,7 +87,7 @@ def recepcion_json(r, detalle=False):
                                  'nombre': m.nombre, 'creado': iso(m.creado)} for m in r.movimientos.all()[:30]]
         datos['avisos'] = [{'canal': AvisoRecepcion.CANALES.get(a.canal, a.canal),
                             'motivo': AvisoRecepcion.MOTIVOS.get(a.motivo, a.motivo),
-                            'nombre': a.nombre, 'creado': iso(a.creado)} for a in r.avisos.all()[:30]]
+                            'nota': a.nota, 'nombre': a.nombre, 'creado': iso(a.creado)} for a in r.avisos.all()[:30]]
     return datos
 
 
@@ -186,7 +197,13 @@ def recepciones(request):
         # La lista de documentos sale de la guía de ese folder (en su orden) y se guarda tal cual.
         documentos = [{'codigo': q.codigo, 'titulo': q.titulo, 'estado': 'falta'}
                       for q in Requisito.objects.filter(nivel_id=tipo).order_by('orden')]
-        r = Recepcion(**limpio, tipo=tipo, requisito=requisito, recibido=_recibido(datos.get('recibido')),
+        telefono = ''
+        if str(datos.get('telefono') or '').strip():  # el celular es opcional
+            try:
+                telefono = telefono_valido(datos['telefono'])
+            except ValidationError as e:
+                raise ErrorApi(e.messages[0])
+        r = Recepcion(**limpio, telefono=telefono, tipo=tipo, requisito=requisito, recibido=_recibido(datos.get('recibido')),
                       documentos=_aplicar_estados(documentos, datos.get('documentos')),
                       observaciones=str(datos.get('observaciones') or '').strip()[:2000],
                       registrado_por=request.user, registrado_nombre=request.user.nombre)
@@ -310,10 +327,64 @@ def recepcion(request, pk):
 
 @api('POST', permiso='recepcion', limite=60)
 def avisar(request, pk):
-    """Deja constancia de que alguien del personal avisó al estudiante (el mensaje lo envía esa persona)."""
+    """Deja constancia de que alguien del personal avisó al estudiante (el mensaje lo envía esa persona),
+    de que el estudiante ya volvió o de cualquier observación al comunicarse con él."""
     r = _recepcion(pk)
     datos = cuerpo(request)
-    if datos.get('canal') not in AvisoRecepcion.CANALES or datos.get('motivo') not in AvisoRecepcion.MOTIVOS:
-        raise ErrorApi('Elige cómo y por qué se avisó.')
-    AvisoRecepcion.objects.create(recepcion=r, canal=datos['canal'], motivo=datos['motivo'], nombre=request.user.nombre)
+    motivo = datos.get('motivo')
+    if motivo not in AvisoRecepcion.MOTIVOS:
+        raise ErrorApi('Elige el motivo del aviso.')
+    nota = ' '.join(str(datos.get('nota') or '').split())[:300]
+    if motivo in ('volvio', 'observacion'):
+        canal = datos.get('canal') if datos.get('canal') in AvisoRecepcion.CANALES else 'presencial'
+    elif datos.get('canal') in AvisoRecepcion.CANALES:
+        canal = datos['canal']
+    else:
+        raise ErrorApi('Elige cómo se avisó.')
+    if motivo == 'observacion' and not nota:
+        raise ErrorApi('Escribe la observación.')
+    AvisoRecepcion.objects.create(recepcion=r, canal=canal, motivo=motivo, nota=nota, nombre=request.user.nombre)
     return JsonResponse({'recepcion': recepcion_json(r, detalle=True)}, status=201)
+
+
+@api('GET', permiso='recepcion', limite=120)
+def comunicar(request):
+    """Panel para avisar a los estudiantes: quién ya fue avisado (código, recoger), quién volvió y las observaciones."""
+    buscar = ' '.join(request.GET.get('buscar', '').split())[:100]
+    filtro = request.GET.get('filtro', 'por_avisar')
+    lista = Recepcion.objects.prefetch_related('avisos')
+    if buscar:
+        lista = lista.filter(Q(nombre__icontains=buscar) | Q(ci__icontains=buscar) | Q(ru__icontains=buscar)
+                             | Q(codigo_seguimiento__icontains=buscar))
+    filas = []
+    for r in lista:
+        avisos = list(r.avisos.all())  # del más nuevo al más viejo
+        motivos = {a.motivo for a in avisos}
+        volvio = 'volvio' in motivos
+        fila = {
+            'id': r.id, 'nombre': r.nombre, 'ru': r.ru, 'tipoNombre': Recepcion.TIPOS.get(r.tipo, r.tipo),
+            'etapa': r.etapa, 'etapaTexto': Recepcion.ETAPAS.get(r.etapa, r.etapa), 'codigo': r.codigo_seguimiento,
+            'telefono': telefono_de(r), 'entregado': bool(r.despachado),
+            'comunicoCodigo': 'codigo' in motivos, 'comunicoRecoger': 'recoger' in motivos, 'volvio': volvio,
+            'avisos': [{'id': a.id, 'motivo': a.motivo, 'motivoTexto': AvisoRecepcion.MOTIVOS.get(a.motivo, a.motivo),
+                        'canal': AvisoRecepcion.CANALES.get(a.canal, a.canal), 'nota': a.nota, 'nombre': a.nombre,
+                        'creado': iso(a.creado)} for a in avisos[:8]],
+        }
+        # Por avisar: ya hay algo que decirle (tiene código o ya puede recoger) y todavía no se le dijo.
+        fila['porAvisar'] = not r.despachado and (
+            (bool(r.codigo_seguimiento) and not fila['comunicoCodigo'])
+            or (r.etapa == 'listo' and not fila['comunicoRecoger']))
+        filas.append(fila)
+    cuentas = {
+        'por_avisar': sum(1 for f in filas if f['porAvisar']),
+        'avisados': sum(1 for f in filas if not f['entregado'] and (f['comunicoCodigo'] or f['comunicoRecoger']) and not f['volvio']),
+        'volvieron': sum(1 for f in filas if f['volvio']),
+        'todos': len(filas),
+    }
+    elegidas = {
+        'por_avisar': lambda f: f['porAvisar'],
+        'avisados': lambda f: not f['entregado'] and (f['comunicoCodigo'] or f['comunicoRecoger']) and not f['volvio'],
+        'volvieron': lambda f: f['volvio'],
+        'todos': lambda f: True,
+    }.get(filtro, lambda f: f['porAvisar'])
+    return JsonResponse({'cuentas': cuentas, 'filas': [f for f in filas if elegidas(f)][:300]})

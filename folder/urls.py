@@ -44,5 +44,6 @@ urlpatterns = [
     path('personal/inscritos', inscritos.cargar),               # POST / DELETE la lista (solo el técnico)
     path('recepciones', recepcion.recepciones),                 # GET lista · POST registrar
     path('recepciones/<int:pk>/avisos', recepcion.avisar),      # POST dejar constancia de un aviso al estudiante
+    path('comunicar', recepcion.comunicar),                         # GET panel para avisar a los estudiantes
     path('recepciones/<int:pk>', recepcion.recepcion),          # GET · PATCH checks · DELETE (técnico)
 ]

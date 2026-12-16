@@ -100,7 +100,7 @@ ALTER TABLE `folder_recepcion` ALTER COLUMN `telefono` DROP DEFAULT;
 ALTER TABLE `folder_usuario` ADD COLUMN `contacto_aceptado` datetime(6) NULL;
 ALTER TABLE `folder_usuario` ADD COLUMN `telefono` varchar(20) DEFAULT '' NOT NULL;
 ALTER TABLE `folder_usuario` ALTER COLUMN `telefono` DROP DEFAULT;
-CREATE TABLE `folder_avisorecepcion` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `canal` varchar(20) NOT NULL, `motivo` varchar(20) NOT NULL, `nombre` varchar(120) NOT NULL, `creado` datetime(6) NOT NULL, `recepcion_id` bigint NOT NULL);
+CREATE TABLE `folder_avisorecepcion` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `canal` varchar(20) NOT NULL, `motivo` varchar(20) NOT NULL, `nota` varchar(300) NOT NULL, `nombre` varchar(120) NOT NULL, `creado` datetime(6) NOT NULL, `recepcion_id` bigint NOT NULL);
 CREATE TABLE `folder_movimientorecepcion` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `etapa` varchar(20) NOT NULL, `codigo` varchar(40) NOT NULL, `nota` varchar(200) NOT NULL, `nombre` varchar(120) NOT NULL, `creado` datetime(6) NOT NULL, `recepcion_id` bigint NOT NULL);
 ALTER TABLE `folder_avisorecepcion` ADD CONSTRAINT `folder_avisorecepcio_recepcion_id_ebc8b499_fk_folder_re` FOREIGN KEY (`recepcion_id`) REFERENCES `folder_recepcion` (`id`);
 ALTER TABLE `folder_movimientorecepcion` ADD CONSTRAINT `folder_movimientorec_recepcion_id_3c34964c_fk_folder_re` FOREIGN KEY (`recepcion_id`) REFERENCES `folder_recepcion` (`id`);

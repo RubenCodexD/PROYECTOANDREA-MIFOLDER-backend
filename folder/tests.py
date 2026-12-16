@@ -835,9 +835,46 @@ class ContactoYEtapasTest(Base):
         self.assertEqual(self.json('patch', url, {'etapa': 'kardex'}).status_code, 422)  # ya entregado
         self.assertEqual(len(d['movimientos']), 4)
 
+    def test_el_celular_es_opcional_al_recibir_y_se_valida_si_se_escribe(self):
+        r = self.recibir()
+        self.assertEqual(r['telefono'], '')
+        self.assertEqual(self.recibir(ru='200099999', telefono='+591 71234567')['telefono'], '71234567')
+        malo = self.json('post', '/api/recepciones', {'nombre': 'otro nombre', 'ci': '7654321', 'expedido': 'LP',
+                                                       'ru': '200088888', 'tipo': 'azul', 'requisito': 'ts_directo',
+                                                       'telefono': '123'})
+        self.assertEqual(malo.status_code, 422)
+
+    def test_panel_de_comunicar_avisos_volvio_y_observaciones(self):
+        r = self.recibir(telefono='70012345')
+        url = f'/api/recepciones/{r["id"]}'
+        ver = lambda filtro: self.client.get(f'/api/comunicar?filtro={filtro}').json()
+        self.assertEqual(ver('por_avisar')['filas'], [])  # todavía no hay nada que decirle
+        self.json('patch', url, {'etapa': 'registros', 'codigo': 'RA-9'})
+        f = ver('por_avisar')['filas']
+        self.assertEqual((len(f), f[0]['telefono'], f[0]['comunicoCodigo']), (1, '70012345', False))
+        self.assertEqual(self.json('post', url + '/avisos', {'motivo': 'codigo'}).status_code, 422)  # falta el canal
+        self.assertEqual(self.json('post', url + '/avisos', {'motivo': 'observacion', 'canal': 'whatsapp'}).status_code, 422)
+        self.assertEqual(self.json('post', url + '/avisos', {'motivo': 'codigo', 'canal': 'whatsapp'}).status_code, 201)
+        c = ver('avisados')
+        self.assertEqual((c['cuentas']['por_avisar'], len(c['filas']), c['filas'][0]['comunicoCodigo']), (0, 1, True))
+        self.assertEqual(self.json('post', url + '/avisos', {'motivo': 'observacion', 'nota': 'No contesta'}).status_code, 201)
+        self.assertEqual(self.json('post', url + '/avisos', {'motivo': 'volvio'}).status_code, 201)
+        v = ver('volvieron')['filas']
+        self.assertEqual((len(v), v[0]['volvio'], v[0]['avisos'][1]['nota'], v[0]['avisos'][0]['canal']), (1, True, 'No contesta', 'En persona'))
+        self.assertEqual(ver('avisados')['filas'], [])
+
+    def test_el_personal_toma_el_celular_aunque_el_nombre_tenga_un_error_de_tipeo(self):
+        r = self.recibir()
+        self.client.logout()
+        self.registro(nombre='Ana Perex', **{'registro_universitario': '200012345'})  # una sola palabra coincide
+        self.assertEqual(self.client.get('/api/mi-tramite').json()['recepciones'], [])  # el estudiante: exige dos
+        self.client.force_login(self.aux)
+        self.assertEqual(self.client.get(f'/api/recepciones/{r["id"]}').json()['recepcion']['telefono'], '70012345')
+
     def test_el_estudiante_ve_etapa_y_codigo_y_el_personal_registra_avisos(self):
         r = self.recibir()
         self.json('patch', f'/api/recepciones/{r["id"]}', {'etapa': 'registros', 'codigo': 'RA-1'})
+        self.client.logout()
         self.registro(nombre='Ana Perez Quispe', **{'registro_universitario': '200012345'})
         t = self.client.get('/api/mi-tramite').json()
         e = t['recepciones'][0]

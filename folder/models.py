@@ -367,11 +367,13 @@ class MovimientoRecepcion(models.Model):
 
 class AvisoRecepcion(models.Model):
     """Registro de cada vez que el personal avisó al estudiante (WhatsApp, correo o llamada)."""
-    CANALES = {'whatsapp': 'WhatsApp', 'correo': 'Correo', 'llamada': 'Llamada'}
-    MOTIVOS = {'codigo': 'Su código de seguimiento', 'recoger': 'Venir a recoger su folder', 'otro': 'Otro aviso'}
+    CANALES = {'whatsapp': 'WhatsApp', 'correo': 'Correo', 'llamada': 'Llamada', 'presencial': 'En persona'}
+    MOTIVOS = {'codigo': 'Su código de seguimiento', 'recoger': 'Venir a recoger su folder', 'otro': 'Otro aviso',
+               'volvio': 'El estudiante ya volvió', 'observacion': 'Observación'}
     recepcion = models.ForeignKey(Recepcion, on_delete=models.CASCADE, related_name='avisos')
     canal = models.CharField(max_length=20)
     motivo = models.CharField(max_length=20)
+    nota = models.CharField(max_length=300, blank=True, default='')
     nombre = models.CharField('Quién avisó', max_length=120)
     creado = models.DateTimeField(auto_now_add=True)
 
