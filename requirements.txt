@@ -5,6 +5,8 @@ gunicorn==27.0.1
 python-dotenv==1.2.4
 dj-database-url==3.1.2
 mysqlclient==2.3.2
+# PostgreSQL (Supabase, Neon o un servidor propio). Trae su propia librería: no necesita compilar nada.
+psycopg[binary]==3.3.10
 # Ingreso con Google (verifica el comprobante que entrega Google).
 google-auth==2.63.7
 requests==2.34.2

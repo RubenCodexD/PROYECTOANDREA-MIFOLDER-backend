@@ -99,6 +99,16 @@ else:
         if os.environ.get('MYSQL_SSL', '').strip().lower() == 'true':
             # Si la base está en otro servidor (en la nube), la conexión va cifrada.
             DATABASES['default']['OPTIONS']['ssl_mode'] = 'REQUIRED'
+    elif DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql':
+        # PostgreSQL (Supabase, Neon o tu propio servidor). Si está en otro servidor, la conexión va cifrada.
+        if os.environ.get('POSTGRES_SSL', '').strip().lower() == 'true':
+            DATABASES['default']['OPTIONS'] = {'sslmode': 'require'}
+        if os.environ.get('POSTGRES_POOLER_TRANSACCION', '').strip().lower() == 'true':
+            # Pooler en modo "transacción" (puerto 6543 de Supabase): no admite cursores del lado del servidor
+            # y la conexión no se puede reutilizar entre pedidos.
+            DATABASES['default']['DISABLE_SERVER_SIDE_CURSORS'] = True
+            DATABASES['default']['CONN_MAX_AGE'] = 0
+            DATABASES['default']['CONN_HEALTH_CHECKS'] = False
     elif DATABASES['default']['ENGINE'] == 'django.db.backends.sqlite3':
         # Si dos pedidos escriben a la vez, el segundo espera su turno (hasta 20 s)
         # en lugar de fallar con "database is locked".

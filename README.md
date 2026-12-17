@@ -267,6 +267,9 @@ opción del proyecto original.
 
 ## Publicar en Render
 
+> **Guía paso a paso (Supabase + Render + Cloudflare Pages, todo gratis): [DESPLIEGUE.md](DESPLIEGUE.md).**
+> La base puede ser **PostgreSQL** (`DATABASE_URL=postgresql://...` y `POSTGRES_SSL=true`) además de MySQL.
+
 1. Ten una base **MySQL 8** creada con `base_de_datos/mysql/crear_base.sql` (en tu servidor o en un
    servicio de MySQL en la nube).
 2. Crea un **Web Service** con Docker desde este repositorio (usa el `Dockerfile`).
