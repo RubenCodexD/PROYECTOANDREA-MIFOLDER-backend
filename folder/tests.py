@@ -1,4 +1,5 @@
 """Pruebas automáticas de la API. Se corren con:  python manage.py test"""
+import base64
 import json
 import os
 from datetime import timedelta
@@ -9,7 +10,7 @@ from django.core.management import call_command
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
-from .models import Avance, CambioGuia, CambioPersonal, Carta, Inscrito, LogoKardex, Nivel, Recepcion, Requisito, Seguimiento, Usuario
+from .models import Avance, CambioGuia, CambioPersonal, Carta, Convocatoria, Inscrito, LogoKardex, Nivel, Recepcion, Requisito, Seguimiento, Usuario
 from .permisos import ip_de
 
 
@@ -766,6 +767,69 @@ class LogoTest(Base):
         self.assertFalse(LogoKardex.objects.exists())
 
 
+class ConvocatoriasTest(Base):
+    PDF = 'data:application/pdf;base64,' + base64.b64encode(b'%PDF-1.4 prueba').decode()
+
+    def datos(self, **extra):
+        return {'titulo': 'Titulación 2026', 'archivo': self.PDF, 'portada': LogoTest.PNG, **extra}
+
+    def personal(self, rol):
+        return Usuario.objects.create_user(f'{rol}@kardex.test', 'clave-2026-x', nombre=f'Persona {rol}', rol=rol, permisos=[])
+
+    def test_los_cuatro_cargos_publican_y_todos_la_ven(self):
+        for u in [self.kardex, *(self.personal(r) for r in ['auxiliar', 'consultor', 'becario'])]:
+            self.client.force_login(u)
+            r = self.json('post', '/api/convocatorias/publicar', self.datos(titulo=f'De {u.rol}'))
+            self.assertEqual(r.status_code, 201, r.content)
+        self.client.logout()
+        filas = self.client.get('/api/convocatorias').json()['convocatorias']
+        self.assertEqual([f['titulo'] for f in filas], ['De becario', 'De consultor', 'De auxiliar', 'De kardex'])
+        self.assertFalse(any(f['puedeBorrar'] or f['publicadoPor'] for f in filas))
+        a = self.client.get(f'/api/convocatorias/{filas[0]["id"]}/archivo')
+        self.assertEqual((a.status_code, a['Content-Type'], a['X-Content-Type-Options']), (200, 'application/pdf', 'nosniff'))
+        self.assertTrue(a.content.startswith(b'%PDF-') and a['Content-Disposition'].startswith('inline'))
+        p = self.client.get(f'/api/convocatorias/{filas[0]["id"]}/portada')
+        self.assertEqual((p.status_code, p['Content-Type']), (200, 'image/png'))
+        self.assertEqual(self.client.get('/api/convocatorias/9999/archivo').status_code, 404)
+
+    def test_un_estudiante_o_visitante_no_publica_ni_borra(self):
+        c = Convocatoria.objects.create(titulo='x', archivo=b'%PDF-', tipo='application/pdf', portada=b'')
+        alumno = self.estudiante()
+        for esperado in (401, 403):
+            self.assertEqual(self.json('post', '/api/convocatorias/publicar', self.datos()).status_code, esperado)
+            self.assertEqual(self.client.delete(f'/api/convocatorias/{c.pk}').status_code, esperado)
+            self.client.force_login(alumno)
+        self.assertEqual(Convocatoria.objects.count(), 1)
+
+    def test_borra_quien_la_publico_o_el_tecnico(self):
+        becario, auxiliar = self.personal('becario'), self.personal('auxiliar')
+        self.client.force_login(becario)
+        ids = [self.json('post', '/api/convocatorias/publicar', self.datos()).json()['convocatoria']['id'] for _ in range(2)]
+        self.client.force_login(auxiliar)
+        self.assertEqual(self.client.delete(f'/api/convocatorias/{ids[0]}').status_code, 403)
+        self.client.force_login(becario)
+        self.assertEqual(self.client.delete(f'/api/convocatorias/{ids[0]}').status_code, 200)
+        self.client.force_login(self.kardex)
+        self.assertEqual(self.client.delete(f'/api/convocatorias/{ids[1]}').status_code, 200)
+        self.assertFalse(Convocatoria.objects.exists())
+
+    def test_valida_archivo_titulo_y_cierre(self):
+        self.client.force_login(self.kardex)
+        falso = 'data:application/pdf;base64,' + base64.b64encode(b'<script>').decode()
+        enorme = 'data:application/pdf;base64,' + base64.b64encode(b'%PDF-' + b'0' * (3 * 1024 * 1024)).decode()
+        for mal in [{'titulo': ' '}, {'archivo': falso}, {'archivo': enorme}, {'archivo': 'data:text/html;base64,aG9sYQ=='},
+                    {'portada': ''}, {'cierre': '2026-02-31'}]:
+            self.assertEqual(self.json('post', '/api/convocatorias/publicar', self.datos(**mal)).status_code, 422, list(mal))
+        ayer = (timezone.localdate() - timedelta(days=1)).isoformat()
+        r = self.json('post', '/api/convocatorias/publicar', self.datos(cierre=ayer)).json()['convocatoria']
+        self.assertEqual((r['cierre'], r['cerrada']), (ayer, True))
+        hoy = timezone.localdate().isoformat()
+        self.assertFalse(self.json('post', '/api/convocatorias/publicar', self.datos(cierre=hoy)).json()['convocatoria']['cerrada'])
+        limite = b'%PDF-' + b'0' * (3 * 1024 * 1024 - 5)  # justo 3 MB: entra
+        justo = 'data:application/pdf;base64,' + base64.b64encode(limite).decode()
+        self.assertEqual(self.json('post', '/api/convocatorias/publicar', self.datos(archivo=justo)).status_code, 201)
+
+
 class GestionTest(Base):
     def test_el_pie_muestra_la_gestion_y_solo_el_tecnico_la_cambia(self):
         hoy = timezone.localdate().year
@@ -835,6 +899,13 @@ class ContactoYEtapasTest(Base):
         self.assertEqual(self.json('patch', url, {'etapa': 'kardex'}).status_code, 422)  # ya entregado
         self.assertEqual(len(d['movimientos']), 4)
 
+    def test_salud_responde_sin_ingresar_y_sin_datos(self):
+        self.client.logout()
+        r = self.client.get('/api/salud')
+        self.assertEqual((r.status_code, r.json(), r['Cache-Control']), (200, {'ok': True}, 'no-store'))
+        self.assertEqual(self.client.head('/api/salud').status_code, 200)
+        self.assertEqual(self.client.post('/api/salud').status_code, 405)
+
     def test_el_celular_es_opcional_al_recibir_y_se_valida_si_se_escribe(self):
         r = self.recibir()
         self.assertEqual(r['telefono'], '')
@@ -878,7 +949,7 @@ class ContactoYEtapasTest(Base):
         self.registro(nombre='Ana Perez Quispe', **{'registro_universitario': '200012345'})
         t = self.client.get('/api/mi-tramite').json()
         e = t['recepciones'][0]
-        self.assertEqual((e['etapa'], e['codigo'], len(e['movimientos'])), ('registros', 'RA-1', 2))
+        self.assertEqual((e['tipo'], e['etapa'], e['codigo'], len(e['movimientos'])), ('azul', 'registros', 'RA-1', 2))
         self.assertNotIn('nombre', e['movimientos'][0])  # el estudiante no ve quién del personal lo cambió
         # El personal toma el celular de la cuenta del estudiante y deja constancia del aviso.
         self.client.force_login(self.aux)

@@ -92,6 +92,7 @@ def mi_tramite(request):
     filas = [r for r in Recepcion.objects.filter(ru=ru) if len(mias & palabras_de(r.nombre)) >= 2]
     return JsonResponse({'sinRu': False, 'recepciones': [{
         'id': r.id,
+        'tipo': r.tipo,
         'tipoNombre': Recepcion.TIPOS.get(r.tipo, r.tipo),
         'recibido': r.recibido.isoformat(),
         'completo': r.completo,

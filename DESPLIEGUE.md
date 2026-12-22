@@ -121,9 +121,10 @@ cualquier ruta de React.
 
 - **Render gratis se duerme a los 15 minutos sin visitas** y tarda cerca de 1 minuto en despertar.
 - **Supabase gratis se pausa tras 1 semana sin actividad.**
-- Solución: en <https://uptimerobot.com> crea un monitor **HTTP(s)** cada 5 minutos a
-  `https://mi-folder-api.onrender.com/api/catalogo`. Esa petición despierta el backend y toca la base.
-  Revisa que Render permita esto en su plan gratis (las horas del mes alcanzan para un servicio encendido todo el mes).
+- Solución: en <https://cron-job.org> crea un trabajo (cronjob) con **zona horaria** `America/La_Paz` que llame por GET a
+  `https://mi-folder-api.onrender.com/api/salud` **cada 10 minutos, de 7:00 a 18:50**. `/api/salud` es pública, no
+  devuelve datos y hace una consulta mínima a la base (`SELECT 1`), así despierta el backend y toca Supabase.
+- Gasta unas 370 de las 750 horas gratis de Render al mes; no tengas un segundo servicio gratis encendido en la misma cuenta.
 
 ---
 

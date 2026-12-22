@@ -61,6 +61,9 @@ MIDDLEWARE = [
 # (La política de la página está en el nginx del frontend.)
 SECURE_CSP = {'default-src': ["'none'"], 'frame-ancestors': ["'none'"]}
 
+# Tamaño máximo de un pedido. El más grande es publicar una convocatoria: 3 MB de archivo (4 MB en base64) y su portada.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
+
 ROOT_URLCONF = 'config.urls'
 WSGI_APPLICATION = 'config.wsgi.application'
 APPEND_SLASH = False

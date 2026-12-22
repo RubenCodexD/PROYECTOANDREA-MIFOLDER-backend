@@ -265,6 +265,12 @@ El diagrama, el diccionario de datos y el esquema para revisar en Toad
 (ya está en `requirements.txt`). Sigue disponible Turso (SQLite en la nube, `config/turso/`), la
 opción del proyecto original.
 
+## Convocatorias
+
+`GET /api/convocatorias` es pública. Publica cualquiera del personal (`POST /api/convocatorias/publicar`), sin permiso
+especial; borra quien la publicó o el técnico. El archivo (PDF o imagen, máximo 3 MB) va en la base de datos porque Render
+gratis no conserva archivos. Código: `folder/api/convocatorias.py`.
+
 ## Publicar en Render
 
 > **Guía paso a paso (Supabase + Render + Cloudflare Pages, todo gratis): [DESPLIEGUE.md](DESPLIEGUE.md).**

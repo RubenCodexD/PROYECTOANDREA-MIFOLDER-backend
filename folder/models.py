@@ -394,6 +394,23 @@ class LogoKardex(models.Model):
         return int(self.actualizado.timestamp() * 1000)
 
 
+class Convocatoria(models.Model):
+    """Convocatoria de la carrera. La publica cualquier persona del personal y la ve todo el mundo.
+    El archivo va en la base de datos: el servidor gratuito no guarda archivos entre despliegues."""
+    titulo = models.CharField('título', max_length=160)
+    descripcion = models.TextField('descripción', blank=True)
+    cierre = models.DateField('fecha de cierre', null=True, blank=True)
+    archivo = models.BinaryField()  # máximo 3 MB (ver api/convocatorias.py)
+    tipo = models.CharField(max_length=20)  # application/pdf, image/png, image/jpeg o image/webp
+    portada = models.BinaryField()  # imagen de la primera página, para la lista
+    publicado_por = models.ForeignKey(Usuario, null=True, on_delete=models.SET_NULL, related_name='+')
+    publicado_nombre = models.CharField(max_length=120)
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-creado', '-id']
+
+
 class Ajuste(models.Model):
     """Ajustes de Kardex que cambian con los años (una sola fila)."""
     # Gestión que sale en el pie de la página. Vacía = el año actual (cambia sola cada enero).

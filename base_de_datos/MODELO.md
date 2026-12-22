@@ -270,6 +270,20 @@ Logo propio de Kardex (una sola fila, `id = 1`). Si no hay fila, se muestra el l
 | `actualizado` | datetime | Cambia al subir otro logo. |
 | `subido_nombre` | varchar(120) | Quién lo subió. |
 
+### `folder_convocatoria` (modelo `Convocatoria`)
+Convocatorias que publica el personal y ve todo el mundo (máximo 60, para cuidar el espacio de la base).
+
+| Columna | Tipo | Reglas |
+| --- | --- | --- |
+| `titulo` | varchar(160) | Obligatorio. |
+| `descripcion` | text | Opcional, hasta 1500 caracteres. |
+| `cierre` | date | Opcional. Después de ese día la página dice "Cerró". |
+| `archivo` | blob (longblob en MySQL, bytea en PostgreSQL) | PDF, PNG, JPG o WebP; máximo 3 MB. |
+| `tipo` | varchar(20) | Tipo del archivo, comprobado por su contenido. |
+| `portada` | blob | Imagen de la primera página, para la lista. |
+| `publicado_por_id`, `publicado_nombre` | bigint, varchar(120) | Quién la publicó (el nombre solo lo ve el personal). |
+| `creado` | datetime | Fecha de publicación. |
+
 ### `folder_ajuste` (modelo `Ajuste`)
 Una sola fila (`id = 1`). `gestion` es el año que sale en el pie de la página; vacía o sin fila, se usa el
 año actual. La cambia el técnico en **Personal y permisos**.

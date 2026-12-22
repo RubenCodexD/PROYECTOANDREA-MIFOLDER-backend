@@ -100,13 +100,21 @@ ALTER TABLE `folder_recepcion` ALTER COLUMN `telefono` DROP DEFAULT;
 ALTER TABLE `folder_usuario` ADD COLUMN `contacto_aceptado` datetime(6) NULL;
 ALTER TABLE `folder_usuario` ADD COLUMN `telefono` varchar(20) DEFAULT '' NOT NULL;
 ALTER TABLE `folder_usuario` ALTER COLUMN `telefono` DROP DEFAULT;
-CREATE TABLE `folder_avisorecepcion` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `canal` varchar(20) NOT NULL, `motivo` varchar(20) NOT NULL, `nota` varchar(300) NOT NULL, `nombre` varchar(120) NOT NULL, `creado` datetime(6) NOT NULL, `recepcion_id` bigint NOT NULL);
+CREATE TABLE `folder_avisorecepcion` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `canal` varchar(20) NOT NULL, `motivo` varchar(20) NOT NULL, `nombre` varchar(120) NOT NULL, `creado` datetime(6) NOT NULL, `recepcion_id` bigint NOT NULL);
 CREATE TABLE `folder_movimientorecepcion` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `etapa` varchar(20) NOT NULL, `codigo` varchar(40) NOT NULL, `nota` varchar(200) NOT NULL, `nombre` varchar(120) NOT NULL, `creado` datetime(6) NOT NULL, `recepcion_id` bigint NOT NULL);
 ALTER TABLE `folder_avisorecepcion` ADD CONSTRAINT `folder_avisorecepcio_recepcion_id_ebc8b499_fk_folder_re` FOREIGN KEY (`recepcion_id`) REFERENCES `folder_recepcion` (`id`);
 ALTER TABLE `folder_movimientorecepcion` ADD CONSTRAINT `folder_movimientorec_recepcion_id_3c34964c_fk_folder_re` FOREIGN KEY (`recepcion_id`) REFERENCES `folder_recepcion` (`id`);
 
 -- ===== folder.0011_quitar_enlace_seguimiento =====
 ALTER TABLE `folder_ajuste` DROP COLUMN `enlace_seguimiento`;
+
+-- ===== folder.0012_aviso_nota =====
+ALTER TABLE `folder_avisorecepcion` ADD COLUMN `nota` varchar(300) DEFAULT '' NOT NULL;
+ALTER TABLE `folder_avisorecepcion` ALTER COLUMN `nota` DROP DEFAULT;
+
+-- ===== folder.0013_convocatorias =====
+CREATE TABLE `folder_convocatoria` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `titulo` varchar(160) NOT NULL, `descripcion` longtext NOT NULL, `cierre` date NULL, `archivo` longblob NOT NULL, `tipo` varchar(20) NOT NULL, `portada` longblob NOT NULL, `publicado_nombre` varchar(120) NOT NULL, `creado` datetime(6) NOT NULL, `publicado_por_id` bigint NULL);
+ALTER TABLE `folder_convocatoria` ADD CONSTRAINT `folder_convocatoria_publicado_por_id_8aa5fb05_fk_folder_us` FOREIGN KEY (`publicado_por_id`) REFERENCES `folder_usuario` (`id`);
 
 -- ===== sessions.0001_initial =====
 CREATE TABLE `django_session` (`session_key` varchar(40) NOT NULL PRIMARY KEY, `session_data` longtext NOT NULL, `expire_date` datetime(6) NOT NULL);

@@ -1,7 +1,7 @@
 """Direcciones de la API. Todas responden JSON y viven bajo /api/ (ver config/urls.py)."""
 from django.urls import path
 
-from .api import cuentas, estudiante, guia, inscritos, logo, panel, personal, recepcion
+from .api import convocatorias, cuentas, estudiante, guia, inscritos, logo, panel, personal, recepcion, salud
 
 urlpatterns = [
     # Cuentas
@@ -12,9 +12,17 @@ urlpatterns = [
     path('cuenta/clave', cuentas.cuenta_clave),     # POST cambiar mi contraseña
 
     # Guía de requisitos y cartas
+    path('salud', salud.salud),                     # GET comprobación liviana (servidor + base de datos)
     path('catalogo', guia.catalogo),                # GET la guía (todos)
     path('catalogo/<str:clave>', guia.catalogo_actualizar),  # PUT un folder (solo Kardex)
     path('cartas', guia.cartas),                    # POST contar una carta generada
+
+    # Convocatorias (las ve todo el mundo; las publica cualquiera del personal)
+    path('convocatorias', convocatorias.lista),                      # GET lista
+    path('convocatorias/publicar', convocatorias.publicar),          # POST nueva
+    path('convocatorias/<int:pk>', convocatorias.borrar),            # DELETE (quien la publicó o el técnico)
+    path('convocatorias/<int:pk>/archivo', convocatorias.archivo),   # GET el PDF o la imagen
+    path('convocatorias/<int:pk>/portada', convocatorias.portada),   # GET la imagen de la lista
 
     # El estudiante
     path('avance', estudiante.avance),              # GET / PUT mi avance
