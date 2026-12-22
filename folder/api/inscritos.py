@@ -1,6 +1,6 @@
 """Lista de estudiantes inscritos (Excel que carga el Técnico Académico). El personal de recepción y
 los becarios (informes TUS) buscan por C.I., R.U. o nombre; cada búsqueda devuelve pocas
-coincidencias, nunca la lista completa."""
+coincidencias. La pestaña "Comunicar" (comunicados.py) la muestra por páginas."""
 import re
 
 from django.db import transaction
@@ -16,12 +16,18 @@ MAX_SUGERENCIAS = 8
 
 
 def _puede_buscar(usuario):
-    if not (usuario.tiene('recepcion') or usuario.tiene('informes')):
+    if not (usuario.tiene('recepcion') or usuario.tiene('informes') or usuario.tiene('comunicar')):
         raise ErrorApi('No tienes permiso para esto. Pídelo al Técnico Académico de Kardex.', 403)
 
 
 def _limpio(valor, maximo):
     return ' '.join(str(valor if valor is not None else '').split())[:maximo]
+
+
+def _celular(valor):
+    """El celular del Excel (la columna es opcional): los 8 dígitos, o vacío si no hay uno válido."""
+    m = re.search(r'(?<!\d)(?:\+?591)?([67]\d{7})(?!\d)', re.sub(r'(?<=\d)[ .-](?=\d)', '', str(valor or '')))
+    return m[1] if m else ''
 
 
 def _fila(f):
@@ -34,7 +40,7 @@ def _fila(f):
     if not re.fullmatch(r'\d{4,12}(-[0-9A-Z]{1,3})?', ci) or len(nombre) < 3 or not re.fullmatch(r'\d{4,12}', ru):
         return None
     return Inscrito(ci=ci, ru=ru, nombre=nombre, materias=_limpio(f.get('materias'), 500),
-                    gestion=_limpio(f.get('gestion'), 20))
+                    gestion=_limpio(f.get('gestion'), 20), telefono=_celular(f.get('telefono')))
 
 
 def _info():
@@ -92,6 +98,10 @@ def cargar(request):
         if not validas:
             raise ErrorApi('No se reconoció ningún estudiante (se necesitan carnet, R.U. y nombres).')
         with transaction.atomic():
+            # Los celulares que anotó el personal no se pierden si el Excel nuevo no los trae.
+            anotados = dict(Inscrito.objects.exclude(telefono='').values_list('ci', 'telefono'))
+            for u in validas.values():
+                u.telefono = u.telefono or anotados.get(u.ci, '')
             Inscrito.objects.all().delete()
             Inscrito.objects.bulk_create(validas.values(), batch_size=500)
             CargaInscritos.objects.update_or_create(pk=1, defaults={

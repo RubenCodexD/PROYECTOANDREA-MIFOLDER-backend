@@ -125,7 +125,11 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | `POST /api/cartas` | todos | Contar una carta generada (solo el tipo). |
 | `GET` / `PUT /api/avance` | con sesión | Mi avance. |
 | `POST /api/seguimiento` | con sesión | Pausar o retomar mi trámite. |
-| `POST /api/recepciones/<id>/avisos` | permiso `recepcion` | Deja constancia de que el personal avisó al estudiante (WhatsApp, correo o llamada). |
+| `GET /api/comunicados?buscar=&filtro=&pagina=` | permiso `comunicar` | Estudiantes del Excel de inscritos (20 por página) con su celular, su folder y lo que ya se les avisó. |
+| `POST /api/comunicados/enviar` | permiso `comunicar` | Mensaje a la página del estudiante y/o constancia de WhatsApp. |
+| `POST /api/comunicados/<id>/leido` | el estudiante | Marca el mensaje como leído. |
+| `GET /api/comunicar` | permiso `comunicar` | Folders en trámite: a quién falta avisar, quién volvió. |
+| `POST /api/recepciones/<id>/avisos` | permiso `recepcion` o `comunicar` | Deja constancia de que el personal avisó al estudiante (WhatsApp, correo o llamada). |
 | `GET /api/mi-tramite` | con sesión | Lo que Kardex registró en recepción del folder del estudiante (se une por R.U. y nombre). |
 | `GET /api/panel?buscar=&pagina=` | permiso `ver_panel` | Estadísticas, seguimiento (50 por página) y últimos cambios de la guía. |
 | `GET /api/panel/estudiantes/<id>` | permiso `ver_panel` | Ficha e historial de un estudiante. |
@@ -140,7 +144,7 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | `PUT /api/personal/gestion` | técnico | Año que sale en el pie (`null` = año actual). |
 | `GET /api/logo-kardex` | todos | Logo propio de Kardex (404 si usa el de la página). |
 | `PUT` · `DELETE /api/personal/logo` | técnico | Cambiar el logo (PNG, JPG o WebP, máximo 600 KB) · volver al original. |
-| `GET /api/inscritos` · `GET /api/inscritos/buscar?q=` | permiso `recepcion` o `informes` | Cuántos hay cargados · sugerencias por C.I., R.U. o nombre (máximo 8). |
+| `GET /api/inscritos` · `GET /api/inscritos/buscar?q=` | permiso `recepcion`, `comunicar` o `informes` | Cuántos hay cargados · sugerencias por C.I., R.U. o nombre (máximo 8). |
 | `POST` · `DELETE /api/personal/inscritos` | técnico | Cargar (reemplaza) o borrar la lista de inscritos. |
 | `GET` · `POST /api/recepciones` | permiso `recepcion` | Lista (buscar, tipo, estado) · registrar un folder recibido (la hora queda guardada). |
 | `GET` · `PATCH` · `DELETE /api/recepciones/<id>` | permiso `recepcion` | Ver · revisar con checks y observaciones · borrar (solo el técnico). |
@@ -152,12 +156,12 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | Rol (`rol`) | Cargo | Qué puede hacer |
 | --- | --- | --- |
 | `kardex` | Técnico Kardex Académico Universitario | Todo, y es el único que crea al personal y le da permisos. |
-| `auxiliar` | Auxiliar de Kardex | Lo que el técnico le marque. Al crearlo: recepción, ver panel, notas y contraseñas. |
-| `consultor` | Consultor(a) de Kardex | Lo que el técnico le marque. Al crearlo: actas y memorándums. |
-| `becario` | Becario(a) de Kardex | Lo que el técnico le marque. Al crearlo: informes técnicos TUS. |
+| `auxiliar` | Auxiliar de Kardex | Lo que el técnico le marque. Al crearlo: recepción, comunicar, ver panel, notas y contraseñas. |
+| `consultor` | Consultor(a) de Kardex | Lo que el técnico le marque. Al crearlo: comunicar, actas y memorándums. |
+| `becario` | Becario(a) de Kardex | Lo que el técnico le marque. Al crearlo: comunicar e informes técnicos TUS. |
 | `estudiante` | — | Su propio avance. Toda cuenta creada desde "Registro" es de estudiante. |
 
-Permisos: `ver_panel`, `notas`, `claves`, `guia`, `colacion`, `recepcion`, `informes`, `documentos`.
+Permisos: `ver_panel`, `notas`, `claves`, `guia`, `colacion`, `recepcion`, `comunicar`, `informes`, `documentos`.
 `notas`, `claves` y `colacion` incluyen `ver_panel` (están dentro del panel de estudiantes).
 Los informes TUS y las actas y memorándums se generan en el navegador: el récord y el Excel no se
 envían al servidor (por eso no tienen dirección en la API).
@@ -228,7 +232,11 @@ el **historial del personal** (quién creó cada cuenta y cambió permisos) y qu
    cuenta o el que se anote en la recepción) y esa persona lo envía. El sistema solo deja constancia de quién avisó y
    cuándo; no envía mensajes solo. El celular se pide al inscribirse (con consentimiento) y, a quien entra con
    Google, en una ventana la primera vez.
-8. **Descargar en Excel**: C.I., R.U., nombre, fecha y hora de recepción, quién recibió, trámite,
+8. **Pestaña Comunicar** (permiso `comunicar`, lo tiene todo el personal salvo que la técnica se lo quite). Muestra a
+   los estudiantes del Excel del punto 1; si ese Excel tiene una columna **CELULAR**, también toma el número. Se
+   elige un mensaje listo o se escribe uno, y se envía **a la página del estudiante** (lo ve al ingresar con su
+   cuenta; al pulsar "Entendido" el personal ve que lo leyó), **por WhatsApp**, o por los dos.
+9. **Descargar en Excel**: C.I., R.U., nombre, fecha y hora de recepción, quién recibió, trámite,
    requisito, estado y despacho (con filtros por fecha, tipo y estado).
 
 ## Ingreso con Google (opcional)

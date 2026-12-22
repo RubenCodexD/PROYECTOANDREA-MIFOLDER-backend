@@ -284,13 +284,28 @@ Convocatorias que publica el personal y ve todo el mundo (máximo 60, para cuida
 | `publicado_por_id`, `publicado_nombre` | bigint, varchar(120) | Quién la publicó (el nombre solo lo ve el personal). |
 | `creado` | datetime | Fecha de publicación. |
 
+### `folder_comunicado` (modelo `Comunicado`)
+Mensajes de la pestaña "Comunicar". Guarda R.U. y nombre, no una llave foránea, porque la lista de inscritos se
+reemplaza en cada carga y el mensaje debe quedar.
+
+| Columna | Tipo | Reglas |
+| --- | --- | --- |
+| `ru`, `ci`, `nombre` | varchar | Del estudiante, como estaban en la lista. `ru` tiene índice. |
+| `motivo` | varchar(20) | `codigo`, `recoger`, `faltan` o `libre`. |
+| `mensaje` | text | Hasta 1500 caracteres. |
+| `en_pagina`, `por_whatsapp` | bool | Por dónde se avisó (al menos uno). |
+| `leido` | datetime | Cuándo el estudiante pulsó "Entendido". Vacío = sin leer. |
+| `enviado_por_id`, `enviado_nombre` | bigint, varchar(120) | Quién avisó (el estudiante no lo ve). |
+| `creado` | datetime | Cuándo se envió. |
+
 ### `folder_ajuste` (modelo `Ajuste`)
 Una sola fila (`id = 1`). `gestion` es el año que sale en el pie de la página; vacía o sin fila, se usa el
 año actual. La cambia el técnico en **Personal y permisos**.
 
 ### `folder_inscrito` (modelo `Inscrito`) y `folder_cargainscritos` (modelo `CargaInscritos`)
 Lista de estudiantes inscritos que carga el técnico desde Excel; se reemplaza en cada carga.
-`folder_inscrito`: `ci` (único), `ru`, `nombre`, `materias`, `gestion`. `folder_cargainscritos` (una fila):
+`folder_inscrito`: `ci` (único), `ru`, `nombre`, `materias`, `gestion`,
+`telefono` (columna CELULAR del Excel, opcional, o el que anota el personal; se conserva al cargar otra lista). `folder_cargainscritos` (una fila):
 `archivo`, `total`, `cargado`, `cargado_nombre`.
 
 ### `folder_carta` (modelo `Carta`)

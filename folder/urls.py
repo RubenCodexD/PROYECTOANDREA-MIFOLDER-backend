@@ -1,7 +1,7 @@
 """Direcciones de la API. Todas responden JSON y viven bajo /api/ (ver config/urls.py)."""
 from django.urls import path
 
-from .api import convocatorias, cuentas, estudiante, guia, inscritos, logo, panel, personal, recepcion, salud
+from .api import comunicados, convocatorias, cuentas, estudiante, guia, inscritos, logo, panel, personal, recepcion, salud
 
 urlpatterns = [
     # Cuentas
@@ -52,6 +52,9 @@ urlpatterns = [
     path('personal/inscritos', inscritos.cargar),               # POST / DELETE la lista (solo el técnico)
     path('recepciones', recepcion.recepciones),                 # GET lista · POST registrar
     path('recepciones/<int:pk>/avisos', recepcion.avisar),      # POST dejar constancia de un aviso al estudiante
-    path('comunicar', recepcion.comunicar),                         # GET panel para avisar a los estudiantes
+    path('comunicar', recepcion.comunicar),                     # GET folders en trámite: a quién falta avisar
+    path('comunicados', comunicados.lista),                     # GET estudiantes del Excel, por páginas
+    path('comunicados/enviar', comunicados.enviar),             # POST mensaje a su página y/o WhatsApp
+    path('comunicados/<int:pk>/leido', comunicados.leido),      # POST el estudiante lo leyó
     path('recepciones/<int:pk>', recepcion.recepcion),          # GET · PATCH checks · DELETE (técnico)
 ]

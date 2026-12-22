@@ -116,6 +116,15 @@ ALTER TABLE `folder_avisorecepcion` ALTER COLUMN `nota` DROP DEFAULT;
 CREATE TABLE `folder_convocatoria` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `titulo` varchar(160) NOT NULL, `descripcion` longtext NOT NULL, `cierre` date NULL, `archivo` longblob NOT NULL, `tipo` varchar(20) NOT NULL, `portada` longblob NOT NULL, `publicado_nombre` varchar(120) NOT NULL, `creado` datetime(6) NOT NULL, `publicado_por_id` bigint NULL);
 ALTER TABLE `folder_convocatoria` ADD CONSTRAINT `folder_convocatoria_publicado_por_id_8aa5fb05_fk_folder_us` FOREIGN KEY (`publicado_por_id`) REFERENCES `folder_usuario` (`id`);
 
+-- ===== folder.0014_comunicados =====
+CREATE TABLE `folder_comunicado` (`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, `ru` varchar(20) NOT NULL, `ci` varchar(20) NOT NULL, `nombre` varchar(160) NOT NULL, `motivo` varchar(20) NOT NULL, `mensaje` longtext NOT NULL, `en_pagina` bool NOT NULL, `por_whatsapp` bool NOT NULL, `leido` datetime(6) NULL, `enviado_nombre` varchar(120) NOT NULL, `creado` datetime(6) NOT NULL);
+ALTER TABLE `folder_inscrito` ADD COLUMN `telefono` varchar(20) DEFAULT '' NOT NULL;
+ALTER TABLE `folder_inscrito` ALTER COLUMN `telefono` DROP DEFAULT;
+CREATE INDEX `folder_insc_ru_e7ac96_idx` ON `folder_inscrito` (`ru`);
+CREATE INDEX `folder_insc_nombre_36b57e_idx` ON `folder_inscrito` (`nombre`);
+ALTER TABLE `folder_comunicado` ADD COLUMN `enviado_por_id` bigint NULL , ADD CONSTRAINT `folder_comunicado_enviado_por_id_ae72842e_fk_folder_usuario_id` FOREIGN KEY (`enviado_por_id`) REFERENCES `folder_usuario`(`id`);
+CREATE INDEX `folder_comunicado_ru_c38cf274` ON `folder_comunicado` (`ru`);
+
 -- ===== sessions.0001_initial =====
 CREATE TABLE `django_session` (`session_key` varchar(40) NOT NULL PRIMARY KEY, `session_data` longtext NOT NULL, `expire_date` datetime(6) NOT NULL);
 CREATE INDEX `django_session_expire_date_a5c62663` ON `django_session` (`expire_date`);

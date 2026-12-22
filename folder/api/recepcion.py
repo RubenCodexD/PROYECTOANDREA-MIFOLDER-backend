@@ -325,7 +325,7 @@ def recepcion(request, pk):
     return JsonResponse({'recepcion': recepcion_json(r, detalle=True)})
 
 
-@api('POST', permiso='recepcion', limite=60)
+@api('POST', permiso=('recepcion', 'comunicar'), limite=60)
 def avisar(request, pk):
     """Deja constancia de que alguien del personal avisó al estudiante (el mensaje lo envía esa persona),
     de que el estudiante ya volvió o de cualquier observación al comunicarse con él."""
@@ -344,10 +344,12 @@ def avisar(request, pk):
     if motivo == 'observacion' and not nota:
         raise ErrorApi('Escribe la observación.')
     AvisoRecepcion.objects.create(recepcion=r, canal=canal, motivo=motivo, nota=nota, nombre=request.user.nombre)
+    if not request.user.tiene('recepcion'):  # el detalle del folder es solo para quien recibe
+        return JsonResponse({'ok': True}, status=201)
     return JsonResponse({'recepcion': recepcion_json(r, detalle=True)}, status=201)
 
 
-@api('GET', permiso='recepcion', limite=120)
+@api('GET', permiso='comunicar', limite=120)
 def comunicar(request):
     """Panel para avisar a los estudiantes: quién ya fue avisado (código, recoger), quién volvió y las observaciones."""
     buscar = ' '.join(request.GET.get('buscar', '').split())[:100]

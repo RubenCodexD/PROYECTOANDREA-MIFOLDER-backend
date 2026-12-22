@@ -10,7 +10,7 @@ from django.core.management import call_command
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
-from .models import Avance, CambioGuia, CambioPersonal, Carta, Convocatoria, Inscrito, LogoKardex, Nivel, Recepcion, Requisito, Seguimiento, Usuario
+from .models import Avance, CambioGuia, CambioPersonal, Carta, Comunicado, Convocatoria, Inscrito, LogoKardex, Nivel, Recepcion, Requisito, Seguimiento, Usuario
 from .permisos import ip_de
 
 
@@ -444,11 +444,11 @@ class PersonalTest(Base):
         self.assertRegex(r.json()['clave'], r'^folder-\d{4}[a-z0-9]{3}$')
         aux = Usuario.objects.get(email='aux@kardex.test')
         self.assertEqual(aux.rol, 'auxiliar')
-        self.assertEqual(aux.permisos, ['ver_panel', 'notas', 'claves', 'recepcion'])
+        self.assertEqual(aux.permisos, ['ver_panel', 'notas', 'claves', 'recepcion', 'comunicar'])
         self.assertTrue(aux.debe_cambiar_clave)
-        self.assertEqual(self.crear('consultor', email='c@kardex.test').json()['persona']['permisos'], ['documentos'])
+        self.assertEqual(self.crear('consultor', email='c@kardex.test').json()['persona']['permisos'], ['comunicar', 'documentos'])
         b = self.crear('becario', email='b@kardex.test').json()['persona']
-        self.assertEqual((b['cargo'], b['permisos']), ('Becario(a) de Kardex', ['informes']))
+        self.assertEqual((b['cargo'], b['permisos']), ('Becario(a) de Kardex', ['comunicar', 'informes']))
         # Queda en el historial y la persona puede ingresar con la contraseña que se le dio.
         self.assertIn('Auxiliar de Kardex', CambioPersonal.objects.last().resumen)
         self.assertEqual(self.ingresar('aux@kardex.test', r.json()['clave']).json()['usuario']['cargo'],
@@ -608,7 +608,7 @@ class PersonalTest(Base):
         self.json('patch', f'/api/personal/{aux.pk}', {'activo': True})
         self.client.logout()
         self.assertEqual(self.ingresar('aux@kardex.test', clave).json()['usuario']['permisos'],
-                         ['ver_panel', 'notas', 'claves', 'recepcion'])
+                         ['ver_panel', 'notas', 'claves', 'recepcion', 'comunicar'])
 
     def test_contrasena_nueva_y_aviso_hasta_que_la_cambie(self):
         self.crear('auxiliar')
@@ -849,7 +849,7 @@ class ContactoYEtapasTest(Base):
     def setUp(self):
         super().setUp()
         self.aux = Usuario.objects.create_user('aux@kardex.test', 'clave-aux-2026', nombre='Ana Auxiliar',
-                                               rol='auxiliar', permisos=['recepcion'])
+                                               rol='auxiliar', permisos=['recepcion', 'comunicar'])
 
     def registro(self, **extra):
         d = {'nombre': 'Ana Quispe', 'email': 'ana@example.com', 'password': 'secreta123', 'confirmar': 'secreta123',
@@ -1130,6 +1130,93 @@ class InscritosTest(Base):
         self.assertEqual(self.client.get('/api/inscritos/buscar?q=1234567').status_code, 403)
         self.client.force_login(self.kardex)
         self.assertEqual(self.json('post', '/api/personal/inscritos', {'filas': []}).status_code, 422)
+
+
+class ComunicadosTest(Base):
+    """Pestaña "Comunicar": estudiantes del Excel, mensaje en su página y por WhatsApp."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.kardex)
+        self.cargar()
+        self.beca = Usuario.objects.create_user('beca@kardex.test', 'clave-beca-2026', nombre='Beto Becario',
+                                                rol='becario', permisos=['comunicar'])
+        self.client.force_login(self.beca)
+
+    def cargar(self, celular='+591 700-12345'):
+        return self.json('post', '/api/personal/inscritos', {'filas': [
+            {'ci': '1234567', 'ru': '200012345', 'nombre': 'perez quispe juan', 'telefono': celular},
+            {'ci': '7654321', 'ru': '200054321', 'nombre': 'mamani rojas ana', 'telefono': 'no tiene'}]})
+
+    def ver(self, **q):
+        return self.client.get('/api/comunicados', q).json()
+
+    def enviar(self, **extra):
+        return self.json('post', '/api/comunicados/enviar', {
+            'ci': '1234567', 'motivo': 'libre', 'mensaje': 'Hola', 'enPagina': True, **extra})
+
+    def test_la_lista_sale_del_excel_con_su_celular(self):
+        d = self.ver()
+        self.assertEqual([(f['nombre'], f['telefono']) for f in d['filas']],
+                         [('MAMANI ROJAS ANA', ''), ('PEREZ QUISPE JUAN', '70012345')])
+        for q in ['1234567', '200012345', 'juan perez']:
+            self.assertEqual([f['ci'] for f in self.ver(buscar=q)['filas']], ['1234567'], q)
+
+    def test_el_estudiante_lee_su_mensaje_y_el_personal_lo_ve_leido(self):
+        self.assertEqual(self.enviar(mensaje='Traiga su fotocopia').status_code, 201)
+        self.assertEqual(self.ver()['cuentas'], {'todos': 2, 'comunicados': 1, 'sin_comunicar': 1})
+        self.assertEqual([f['ci'] for f in self.ver(filtro='sin_comunicar')['filas']], ['7654321'])
+        pk = Comunicado.objects.get().pk
+        otro = self.estudiante(nombre='Maria Lopez', registro_universitario='200012345')  # mismo R.U., otro nombre
+        self.client.force_login(otro)
+        self.assertEqual(self.client.get('/api/mi-tramite').json()['comunicados'], [])
+        self.assertEqual(self.client.post(f'/api/comunicados/{pk}/leido').status_code, 404)
+        self.client.force_login(self.estudiante('juan@x.com', nombre='Juan Perez', registro_universitario='200012345'))
+        m = self.client.get('/api/mi-tramite').json()['comunicados']
+        self.assertEqual((len(m), m[0]['mensaje'], m[0]['leido']), (1, 'Traiga su fotocopia', False))
+        self.assertNotIn('nombre', m[0])  # no ve quién del personal lo escribió
+        self.assertEqual(self.client.post(f'/api/comunicados/{pk}/leido').status_code, 200)
+        self.client.force_login(self.beca)
+        f = self.ver(filtro='comunicados')['filas'][0]
+        self.assertTrue(f['tieneCuenta'])
+        self.assertIsNotNone(f['comunicados'][0]['leido'])
+
+    def test_solo_whatsapp_no_sale_en_la_pagina_y_guarda_el_celular(self):
+        r = self.enviar(ci='7654321', enPagina=False, porWhatsapp=True)
+        self.assertEqual(r.status_code, 422)  # no tiene celular
+        r = self.enviar(ci='7654321', enPagina=False, porWhatsapp=True, telefono='71111111')
+        self.assertEqual(r.json()['fila']['telefono'], '71111111')
+        self.client.force_login(self.estudiante(nombre='Ana Mamani Rojas', registro_universitario='200054321'))
+        self.assertEqual(self.client.get('/api/mi-tramite').json()['comunicados'], [])
+        # Otra carga del Excel no borra el celular anotado ni los mensajes.
+        self.client.force_login(self.kardex)
+        self.cargar(celular='')
+        self.assertEqual({f['telefono'] for f in self.ver()['filas']}, {'70012345', '71111111'})
+        self.assertEqual(self.ver()['cuentas']['comunicados'], 1)
+
+    def test_avisar_el_codigo_cuenta_en_los_folders_en_tramite(self):
+        r = Recepcion.objects.create(
+            nombre='PEREZ QUISPE JUAN', ci='1234567', expedido='LP', ru='200012345', tipo='azul', recibido=timezone.now(),
+            registrado_nombre='Aux', etapa='registros', codigo_seguimiento='RA-1',
+            documentos=[{'codigo': 'b', 'titulo': 'Foto', 'estado': 'falta'}])
+        f = self.ver(buscar='juan')['filas'][0]['folder']
+        self.assertEqual((f['id'], f['codigo'], f['faltan']), (r.pk, 'RA-1', ['Foto']))
+        self.assertEqual(self.client.get('/api/comunicar').json()['cuentas']['por_avisar'], 1)
+        self.enviar(motivo='codigo')
+        self.assertEqual(self.client.get('/api/comunicar').json()['cuentas']['por_avisar'], 0)
+        # Sin permiso de recepción puede anotar el aviso, pero no recibe el detalle del folder.
+        a = self.json('post', f'/api/recepciones/{r.pk}/avisos', {'motivo': 'volvio'})
+        self.assertEqual((a.status_code, a.json()), (201, {'ok': True}))
+        self.assertEqual(self.client.get(f'/api/recepciones/{r.pk}').status_code, 403)
+
+    def test_valida_y_pide_permiso(self):
+        for malo in [{'ci': '999'}, {'motivo': 'x'}, {'mensaje': '  '}, {'mensaje': 'a' * 1501}, {'enPagina': False}]:
+            self.assertIn(self.enviar(**malo).status_code, (404, 422), malo)
+        self.beca.permisos = ['informes']
+        self.beca.save()
+        self.assertEqual((self.client.get('/api/comunicados').status_code, self.enviar().status_code), (403, 403))
+        self.client.force_login(self.estudiante())
+        self.assertEqual((self.client.get('/api/comunicados').status_code, self.enviar().status_code), (403, 403))
 
 
 class DireccionesTest(Base):

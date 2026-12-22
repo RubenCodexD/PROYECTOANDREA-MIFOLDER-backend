@@ -6,7 +6,7 @@ from django.utils import timezone
 
 import unicodedata
 
-from ..models import Avance, Nivel, Recepcion, Seguimiento
+from ..models import Avance, Comunicado, Nivel, Recepcion, Seguimiento
 from ..permisos import ErrorApi, api
 from .validar import cuerpo, fecha_real, objeto, texto
 
@@ -80,17 +80,28 @@ def palabras_de(nombre):
     return {p for p in re.split(r'[^A-Z]+', sin_tildes.upper()) if len(p) >= 3}
 
 
+def solo_digitos(texto):
+    return re.sub(r'\D', '', texto or '')
+
+
+def es_de(usuario, ru, nombre):
+    """¿Lo que Kardex anotó con este R.U. y nombre es de esta cuenta? Mismo R.U. y, para que nadie vea lo de otra
+    persona escribiendo su R.U., al menos dos palabras del nombre en común."""
+    return bool(ru) and solo_digitos(usuario.registro_universitario) == ru and len(
+        palabras_de(usuario.nombre) & palabras_de(nombre)) >= 2
+
+
 @api('GET', limite=60)
 def mi_tramite(request):
-    """Lo que Kardex registró de este estudiante en recepción (lo actualiza el personal, no el estudiante).
-    Se une a la cuenta por el R.U. y, para que nadie vea el folder de otra persona escribiendo su R.U.,
-    el nombre de la cuenta debe compartir al menos dos palabras con el de la recepción."""
-    ru = re.sub(r'\D', '', request.user.registro_universitario or '')
+    """Lo que Kardex registró de este estudiante en recepción y los mensajes que le dejó (ver `es_de`)."""
+    ru = solo_digitos(request.user.registro_universitario)
     if not ru:
-        return JsonResponse({'sinRu': True, 'recepciones': []})
-    mias = palabras_de(request.user.nombre)
-    filas = [r for r in Recepcion.objects.filter(ru=ru) if len(mias & palabras_de(r.nombre)) >= 2]
-    return JsonResponse({'sinRu': False, 'recepciones': [{
+        return JsonResponse({'sinRu': True, 'recepciones': [], 'comunicados': []})
+    filas = [r for r in Recepcion.objects.filter(ru=ru) if es_de(request.user, r.ru, r.nombre)]
+    mensajes = [c for c in Comunicado.objects.filter(ru=ru, en_pagina=True) if es_de(request.user, c.ru, c.nombre)]
+    return JsonResponse({'sinRu': False, 'comunicados': [{
+        'id': c.id, 'mensaje': c.mensaje, 'creado': c.creado.isoformat(), 'leido': bool(c.leido),
+    } for c in mensajes[:10]], 'recepciones': [{
         'id': r.id,
         'tipo': r.tipo,
         'tipoNombre': Recepcion.TIPOS.get(r.tipo, r.tipo),

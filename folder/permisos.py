@@ -52,7 +52,9 @@ def api(*metodos, login=True, kardex=False, personal=False, permiso=None, limite
 
     kardex=True: solo el Técnico Académico de Kardex.
     personal=True: cualquiera del personal (técnico, auxiliar, consultor o becario), sin importar sus permisos.
-    permiso="notas" (u otro de Usuario.PERMISOS): el técnico o alguien del personal con ese permiso."""
+    permiso="notas" (u otro de Usuario.PERMISOS): el técnico o alguien del personal con ese permiso.
+    Con varios, permiso=("recepcion", "comunicar"), alcanza con tener uno."""
+    permisos = (permiso,) if isinstance(permiso, str) else permiso
     def decorador(vista):
         @wraps(vista)
         def envuelta(request, *args, **kwargs):
@@ -65,7 +67,7 @@ def api(*metodos, login=True, kardex=False, personal=False, permiso=None, limite
                     raise ErrorApi('Solo para el Técnico Académico de Kardex.', 403)
                 if personal and not request.user.es_personal:
                     raise ErrorApi('Solo para el personal de Kardex.', 403)
-                if permiso and not request.user.tiene(permiso):
+                if permisos and not any(request.user.tiene(p) for p in permisos):
                     raise ErrorApi('No tienes permiso para esto. Pídelo al Técnico Académico de Kardex.', 403)
                 if limite:
                     quien = request.user.pk or ip_de(request)

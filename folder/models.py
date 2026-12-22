@@ -40,6 +40,7 @@ class Usuario(AbstractBaseUser):
         'guia': 'Editar la guía de requisitos',
         'colacion': 'Cambiar la fecha del acto de colación',
         'recepcion': 'Recepción de folders: registrar al estudiante y revisar con checks lo que entrega',
+        'comunicar': 'Comunicar a estudiantes: ver la lista del Excel y avisar en su página o por WhatsApp',
         'informes': 'Informes técnicos TUS: llenar el informe leyendo el récord del estudiante',
         'documentos': 'Actas y memorándums de defensa: subir el Excel y generar los Word',
     }
@@ -47,9 +48,9 @@ class Usuario(AbstractBaseUser):
     DENTRO_DEL_PANEL = {'notas', 'claves', 'colacion'}
     # Permisos que se marcan solos al crear a alguien de cada cargo (el técnico los puede cambiar).
     PERMISOS_INICIALES = {
-        'auxiliar': ['ver_panel', 'notas', 'claves', 'recepcion'],
-        'consultor': ['documentos'],
-        'becario': ['informes'],
+        'auxiliar': ['ver_panel', 'notas', 'claves', 'recepcion', 'comunicar'],
+        'consultor': ['comunicar', 'documentos'],
+        'becario': ['comunicar', 'informes'],
     }
 
     email = models.EmailField('Correo', max_length=160, unique=True)
@@ -367,7 +368,8 @@ class MovimientoRecepcion(models.Model):
 
 class AvisoRecepcion(models.Model):
     """Registro de cada vez que el personal avisó al estudiante (WhatsApp, correo o llamada)."""
-    CANALES = {'whatsapp': 'WhatsApp', 'correo': 'Correo', 'llamada': 'Llamada', 'presencial': 'En persona'}
+    CANALES = {'whatsapp': 'WhatsApp', 'correo': 'Correo', 'llamada': 'Llamada', 'presencial': 'En persona',
+               'pagina': 'En su página'}
     MOTIVOS = {'codigo': 'Su código de seguimiento', 'recoger': 'Venir a recoger su folder', 'otro': 'Otro aviso',
                'volvio': 'El estudiante ya volvió', 'observacion': 'Observación'}
     recepcion = models.ForeignKey(Recepcion, on_delete=models.CASCADE, related_name='avisos')
@@ -430,6 +432,31 @@ class Inscrito(models.Model):
     nombre = models.CharField(max_length=160)
     materias = models.CharField(max_length=500, blank=True)
     gestion = models.CharField(max_length=20, blank=True)
+    telefono = models.CharField('Celular', max_length=20, blank=True, default='')  # columna CELULAR (opcional)
+
+    class Meta:
+        indexes = [models.Index(fields=['ru']), models.Index(fields=['nombre'])]
+
+
+class Comunicado(models.Model):
+    """Mensaje del personal a un estudiante de la lista. Guarda R.U. y nombre (no una llave foránea) porque
+    la lista de inscritos se reemplaza en cada carga y el mensaje debe quedar."""
+    MOTIVOS = {'codigo': 'Su código de seguimiento', 'recoger': 'Venir a recoger su folder',
+               'faltan': 'Documentos que faltan', 'libre': 'Otro mensaje'}
+    ru = models.CharField('R.U.', max_length=20, db_index=True)
+    ci = models.CharField('C.I.', max_length=20)
+    nombre = models.CharField(max_length=160)
+    motivo = models.CharField(max_length=20)
+    mensaje = models.TextField()
+    en_pagina = models.BooleanField(default=False)  # el estudiante lo ve al ingresar con su cuenta
+    por_whatsapp = models.BooleanField(default=False)  # lo envió la persona desde su WhatsApp
+    leido = models.DateTimeField(null=True, blank=True)  # cuándo el estudiante pulsó "Entendido"
+    enviado_por = models.ForeignKey(Usuario, null=True, on_delete=models.SET_NULL, related_name='+')
+    enviado_nombre = models.CharField(max_length=120)
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-creado', '-id']
 
 
 class CargaInscritos(models.Model):
