@@ -3,8 +3,10 @@ import re
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
+from django.core import signing
 from django.http import JsonResponse
 from django.utils import timezone
+from django.utils.crypto import get_random_string
 from django.views.decorators.csrf import ensure_csrf_cookie
 
 from .. import google as google_api
@@ -24,6 +26,30 @@ LIMITES_INGRESO = [
      'Demasiados intentos con este correo. Espera 15 minutos o pide a Kardex una contraseña nueva.'),
     ('login-ip:{ip}', 50, 60, 'Demasiados intentos desde esta conexión. Espera un minuto.'),
 ]
+
+
+# Equipos donde una persona ya ingresó: una cookie firmada con sus cuentas. Desde ahí, los intentos fallidos de otros no
+# la dejan fuera: en vez de los límites por correo e IP se usa uno propio de ese equipo.
+COOKIE_EQUIPO = 'equipo'
+DIAS_EQUIPO = 180
+MAX_REGISTROS_HORA = 60  # por conexión: un laboratorio o una feria comparten la misma IP
+
+
+def equipo_de(request):
+    """{'id': identificador del equipo, 'cuentas': [ids]} o uno nuevo si la cookie falta o fue cambiada."""
+    try:
+        e = signing.loads(request.COOKIES.get(COOKIE_EQUIPO, ''), salt=COOKIE_EQUIPO, max_age=DIAS_EQUIPO * 86400)
+        return {'id': str(e['id']), 'cuentas': [int(x) for x in e['cuentas']]}
+    except (signing.BadSignature, KeyError, TypeError, ValueError):
+        return {'id': get_random_string(16), 'cuentas': []}
+
+
+def recordar_equipo(request, respuesta, usuario):
+    e = equipo_de(request)
+    e['cuentas'] = [usuario.pk, *(x for x in e['cuentas'] if x != usuario.pk)][:8]
+    respuesta.set_cookie(COOKIE_EQUIPO, signing.dumps(e, salt=COOKIE_EQUIPO), max_age=DIAS_EQUIPO * 86400,
+                         httponly=True, secure=settings.SESSION_COOKIE_SECURE, samesite='Lax', path='/api/')
+    return respuesta
 
 
 def usuario_json(u):
@@ -61,6 +87,11 @@ def sesion(request):
     datos = formulario(IngresoForm(cuerpo(request)))
     limites = [(llave.format(email=datos['email'], ip=ip_de(request)), maximo, segundos, mensaje)
                for llave, maximo, segundos, mensaje in LIMITES_INGRESO]
+    equipo = equipo_de(request)
+    if equipo['cuentas'] and Usuario.objects.filter(email=datos['email'], pk__in=equipo['cuentas']).exists():
+        # Tampoco cuentan los intentos de otros en la misma red (en la universidad muchos comparten la IP).
+        limites = [(f'login-equipo:{equipo["id"]}:{datos["email"]}', 15, 15 * 60,
+                    'Demasiados intentos. Espera 15 minutos o pide a Kardex una contraseña nueva.')]
     for llave, maximo, _, mensaje in limites:
         if intentos_agotados(llave, maximo):
             raise ErrorApi(mensaje, 429)
@@ -75,7 +106,7 @@ def sesion(request):
         raise ErrorApi('Esta cuenta es del personal de Kardex. Ingresa por «Personal de Kardex».', 400)
     login(request, usuario)
     request.session.set_expiry(60 * 60 * 24 * 30 if datos['recordar'] else None)
-    return JsonResponse({'usuario': usuario_json(usuario)})
+    return recordar_equipo(request, JsonResponse({'usuario': usuario_json(usuario)}), usuario)
 
 
 @api('POST', login=False, limite=30)
@@ -104,6 +135,7 @@ def google(request):
             # No se une sola a una cuenta que ya existe: alguien pudo registrar ese correo sin ser su dueño.
             raise ErrorApi('Ya existe una cuenta con este correo. Ingresa con tu contraseña.', 409)
         ru = re.sub(r'\D', '', str(datos.get('ru') or ''))
+        _limitar_registros(request)
         nombre = ' '.join(str(g.get('name') or email.split('@')[0]).split())[:120]
         usuario = Usuario(email=email, nombre=nombre, google_sub=g['sub'],
                           registro_universitario=ru if 4 <= len(ru) <= 12 else '')
@@ -118,18 +150,25 @@ def google(request):
     return JsonResponse({'usuario': usuario_json(usuario)}, status=estado)
 
 
-@api('POST', login=False)
+def _limitar_registros(request):
+    """Cuentas nuevas por hora desde una misma conexión (evita llenar la base con cuentas falsas)."""
+    if anotar_intento(f'registros:{ip_de(request)}', 3600) > MAX_REGISTROS_HORA:
+        raise ErrorApi('Se crearon muchas cuentas desde esta conexión. Espera una hora o usa otra red.', 429)
+
+
+@api('POST', login=False, limite=20)
 def registro(request):
     if request.user.is_authenticated:
         raise ErrorApi('Ya iniciaste sesión. Cierra sesión para crear otra cuenta.', 400)
     datos = formulario(RegistroForm(cuerpo(request)))
+    _limitar_registros(request)
     # Toda cuenta nueva es de estudiante. El personal lo crea el técnico desde el panel.
     usuario = Usuario.objects.create_user(
         datos['email'], datos['password'],
         nombre=datos['nombre'], registro_universitario=datos['registro_universitario'],
         telefono=datos['telefono'], contacto_aceptado=timezone.now())
     login(request, usuario)
-    return JsonResponse({'usuario': usuario_json(usuario)}, status=201)
+    return recordar_equipo(request, JsonResponse({'usuario': usuario_json(usuario)}, status=201), usuario)
 
 
 # ---------- Mi cuenta ----------

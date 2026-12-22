@@ -3,13 +3,16 @@ import secrets
 import string
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Count
 from django.http import JsonResponse
+from django.utils import timezone
 
 from .. import calculos
 from ..forms import ColacionForm, NotaForm
 from ..models import CambioGuia, Carta, Colacion, Recepcion, Requisito, Seguimiento, Usuario
 from ..permisos import ErrorApi, api
+from .estudiante import solo_digitos
 from .recepcion import recepciones_de
 from .validar import cuerpo, formulario, iso
 
@@ -144,6 +147,8 @@ def estudiante(request, pk):
         'estudiante': {'id': u.id, 'nombre': u.nombre, 'email': u.email,
                        'registroUniversitario': u.registro_universitario, 'creado': iso(u.creado),
                        'celular': u.telefono if u.contacto_aceptado else '',
+                       'vinculada': u.esta_vinculada,
+                       'vinculadaPor': u.vinculado_nombre if u.esta_vinculada else None,
                        'recepciones': [{'id': r.id, 'tipoNombre': Recepcion.TIPOS.get(r.tipo, r.tipo),
                                         'etapaTexto': Recepcion.ETAPAS.get(r.etapa, r.etapa),
                                         'despachado': iso(r.despachado)} for r in recepciones_de(u)]},
@@ -171,10 +176,38 @@ def nueva_clave(request, pk):
     u = _estudiante(pk)
     clave = clave_temporal()
     u.set_password(clave)
+    u.debe_cambiar_clave = True  # la página se lo pide al ingresar
     u.save()
     Seguimiento.objects.create(usuario=u, autor='kardex', autor_nombre=request.user.nombre,
                                motivo=Seguimiento.NOTA, detalle='Kardex le dio una contraseña nueva.')
     return JsonResponse({'clave': clave})
+
+
+@api('POST', permiso=('recepcion', 'claves'), limite=60)
+def vincular(request, pk):
+    """El personal vio el carnet: el R.U. de esta cuenta es de esa persona, y desde ahora ve su trámite y sus mensajes.
+    Solo puede haber una cuenta vinculada por R.U. Con {"vinculada": false} se deshace."""
+    u = _estudiante(pk)
+    vinculada = cuerpo(request).get('vinculada')
+    if not isinstance(vinculada, bool):
+        raise ErrorApi('«vinculada» debe ser verdadero o falso.')
+    ru = solo_digitos(u.registro_universitario)
+    if vinculada and not (u.is_active and 4 <= len(ru) <= 12):
+        raise ErrorApi('La cuenta no tiene un R.U. válido. El estudiante lo escribe en «Mi cuenta».')
+    with transaction.atomic():
+        if vinculada:
+            for otra in Usuario.objects.select_for_update().filter(ru_vinculado=ru).exclude(pk=u.pk):
+                _poner_vinculo(otra, '', request.user.nombre, 'Kardex quitó el vínculo: su R.U. se vinculó a otra cuenta.')
+        _poner_vinculo(u, ru if vinculada else '', request.user.nombre,
+                       f'Kardex vinculó su cuenta con el R.U. {ru} (vio su carnet).' if vinculada
+                       else 'Kardex quitó el vínculo de su cuenta.')
+    return JsonResponse({'vinculada': u.esta_vinculada})
+
+
+def _poner_vinculo(u, ru, quien, detalle):
+    u.ru_vinculado, u.vinculado, u.vinculado_nombre = ru, timezone.now() if ru else None, quien if ru else ''
+    u.save(update_fields=['ru_vinculado', 'vinculado', 'vinculado_nombre'])
+    Seguimiento.objects.create(usuario=u, autor='kardex', autor_nombre=quien, motivo=Seguimiento.NOTA, detalle=detalle)
 
 
 @api('PUT', permiso='colacion')

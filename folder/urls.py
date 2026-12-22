@@ -34,6 +34,7 @@ urlpatterns = [
     path('panel/estudiantes/<int:pk>', panel.estudiante),
     path('panel/estudiantes/<int:pk>/notas', panel.nota),
     path('panel/estudiantes/<int:pk>/clave', panel.nueva_clave),
+    path('panel/estudiantes/<int:pk>/vincular', panel.vincular),  # POST el personal vio su carnet
     path('panel/colacion', panel.colacion),
 
     # Personal de Kardex (solo el Técnico Académico)

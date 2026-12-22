@@ -5,14 +5,14 @@ import re
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.http import JsonResponse
 from django.utils import timezone
 
 from ..forms import telefono_valido
 from ..models import AvisoRecepcion, Comunicado, Inscrito, Recepcion, Usuario
 from ..permisos import ErrorApi, api
-from .estudiante import es_de, solo_digitos
+from .estudiante import es_de, palabras_de, solo_digitos
 from .validar import cuerpo, iso
 
 POR_PAGINA = 20
@@ -48,11 +48,13 @@ def _filas(inscritos):
     for i in inscritos:
         folder = _folder_de(recepciones.get(i.ru, []))
         cuenta = next((u for u in cuentas.get(i.ru, []) if es_de(u, i.ru, i.nombre)), None)
+        parecida = any(palabras_de(u.nombre) & palabras_de(i.nombre) for u in cuentas.get(i.ru, []))
         filas.append({
             'ci': i.ci, 'ru': i.ru, 'nombre': i.nombre, 'gestion': i.gestion,
             'telefono': ((folder and folder.telefono) or i.telefono
                          or (cuenta.telefono if cuenta and cuenta.contacto_aceptado else '')),
             'tieneCuenta': bool(cuenta),
+            'cuentaSinVincular': not cuenta and parecida,  # verá el mensaje cuando Kardex la vincule
             'folder': folder and {
                 'id': folder.id, 'tipoNombre': Recepcion.TIPOS.get(folder.tipo, folder.tipo), 'etapa': folder.etapa,
                 'etapaTexto': Recepcion.ETAPAS.get(folder.etapa, folder.etapa), 'codigo': folder.codigo_seguimiento,
@@ -124,7 +126,7 @@ def enviar(request):
             # El celular corregido aquí queda guardado para la próxima vez.
             Inscrito.objects.filter(pk=i.pk).update(telefono=telefono)
             if folder and folder.telefono:
-                Recepcion.objects.filter(pk=folder.pk).update(telefono=telefono)
+                Recepcion.objects.filter(pk=folder.pk).update(telefono=telefono, version=F('version') + 1)
         if folder and motivo in ('codigo', 'recoger'):
             # También cuenta en "Folders en trámite": así nadie le avisa dos veces lo mismo.
             AvisoRecepcion.objects.create(recepcion=folder, canal='whatsapp' if por_whatsapp else 'pagina',

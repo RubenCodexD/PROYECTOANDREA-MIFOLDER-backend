@@ -70,8 +70,8 @@ No crees tablas a mano: el backend las crea solo al arrancar.
 | `KARDEX_EMAIL` | el usuario del Técnico (puede ser un correo o un usuario) |
 | `KARDEX_PASSWORD` | la contraseña segura del Técnico |
 | `KARDEX_NOMBRE` | el nombre del Técnico, por ejemplo `Lic. Natalia Natividad Tusco Cruz` |
-| `PROXIES_CONFIABLES` | `2` (ver "Comprobaciones") |
-| `GOOGLE_CLIENT_ID` | solo si vas a usar "Ingresar con Google" (paso 5) |
+| `PROXIES_CONFIABLES` | `2` (deja de usarse cuando pones `PROXY_CLAVE`, paso 5) |
+| `GOOGLE_CLIENT_ID` | solo si vas a usar "Ingresar con Google" (paso 6) |
 
    Todavía **no** pongas `CSRF_TRUSTED_ORIGINS`: se agrega en el paso 4, cuando ya tengas la dirección del frontend.
 5. Pulsa **Create Web Service**. La primera vez tarda varios minutos (construye la imagen, crea las tablas
@@ -110,14 +110,34 @@ cualquier ruta de React.
 3. Abre `https://mi-folder.TUCUENTA.workers.dev`: debe verse la página y, en **Mis folders**, la guía cargada.
    Ingresa en `https://mi-folder.TUCUENTA.workers.dev/personal/ingresar` con `KARDEX_EMAIL` y `KARDEX_PASSWORD`.
 
-## Paso 5 (opcional) · Ingresar con Google
+## Paso 5 · Que solo se entre por la página (`PROXY_CLAVE`)
+
+El backend de Render también tiene una dirección pública. Con una clave compartida solo acepta lo que llega por la página
+y sabe la IP real de cada visitante. **Respeta el orden:** si la pones primero en Render, la página deja de funcionar hasta
+que la pongas en Cloudflare.
+
+1. Genera una clave (no la compartas ni la escribas en el código):
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(40))"
+```
+
+2. **Cloudflare:** tu Worker `mi-folder` → **Configuración → Variables y secretos → Agregar**. Tipo **Secreto**, nombre
+   `PROXY_CLAVE`, valor la clave. Guarda y despliega. (Como *Secreto* se conserva en cada publicación; como *Texto* se borra.)
+3. **Render:** tu servicio → **Environment** → agrega `PROXY_CLAVE` con **el mismo** valor. Espera a que diga **Live**.
+4. Comprueba: la página funciona y puedes ingresar; `https://mi-folder-api.onrender.com/api/catalogo` responde
+   "Entra por la página de Mi Folder."; y `https://mi-folder-api.onrender.com/api/salud` sigue respondiendo `{"ok": true}`.
+
+Si la página muestra ese mensaje, las dos claves no son iguales. Para volver atrás, borra `PROXY_CLAVE` en Render.
+
+## Paso 6 (opcional) · Ingresar con Google
 
 1. En <https://console.cloud.google.com/apis/credentials> crea un **ID de cliente de OAuth**, tipo
    **Aplicación web**.
 2. En **Orígenes autorizados de JavaScript** agrega `https://mi-folder.TUCUENTA.workers.dev`.
 3. Copia el ID y ponlo en Render como `GOOGLE_CLIENT_ID`. Sin esta variable el botón no aparece.
 
-## Paso 6 · Que no se duerma (recomendado)
+## Paso 7 · Que no se duerma (recomendado)
 
 - **Render gratis se duerme a los 15 minutos sin visitas** y tarda cerca de 1 minuto en despertar.
 - **Supabase gratis se pausa tras 1 semana sin actividad.**
@@ -136,9 +156,7 @@ cualquier ruta de React.
 - [ ] Un estudiante se registra en `/registro` y ve **Mis folders**.
 - [ ] Salir y volver a ingresar mantiene los datos (están en Supabase, no en Render).
 - [ ] En Supabase → **Table Editor** aparecen las tablas `folder_*`.
-- [ ] **IP real de los visitantes:** los límites de intentos de ingreso usan la IP. La cadena es
-      visitante → Cloudflare → Render → Django, por eso `PROXIES_CONFIABLES=2`. Si dos personas distintas
-      se bloquean entre sí, o ninguna se bloquea nunca, prueba con `1` o `3` y vuelve a probar.
+- [ ] **`PROXY_CLAVE` puesta** en Cloudflare y en Render (paso 5): el backend directo responde "Entra por la página".
 - [ ] Cambiaste la contraseña inicial del Técnico si usaste una temporal.
 
 ## Problemas comunes
@@ -150,10 +168,10 @@ cualquier ruta de React.
 | `password authentication failed` | Contraseña mal escrita o con símbolos sin codificar (`@` → `%40`). |
 | `SSL` / `no encryption` | Pon `POSTGRES_SSL=true`. |
 | La página abre pero `/api` da error 500 con "Falta BACKEND_URL" | Revisa `BACKEND_URL` en `wrangler.jsonc` (debe empezar con `https://`) y vuelve a subir. |
-| Al ingresar sale "Verificación CSRF fallida" | Falta `CSRF_TRUSTED_ORIGINS` en Render, o tiene `/` al final, o es otra dirección. |
+| Al ingresar sale "La sesión expiró. Recarga la página." y recargar no lo arregla | Falta `CSRF_TRUSTED_ORIGINS` en Render, o tiene `/` al final, o es otra dirección. |
 | `DisallowedHost` | Render solo agrega su propio dominio. Si usas otro, ponlo en `ALLOWED_HOSTS`. |
-| Primera visita muy lenta | Render estaba dormido (ver paso 6). |
-| El botón de Google no aparece o da error | Revisa `GOOGLE_CLIENT_ID` y el origen autorizado (paso 5). |
+| Primera visita muy lenta | Render estaba dormido (ver paso 7). |
+| El botón de Google no aparece o da error | Revisa `GOOGLE_CLIENT_ID` y el origen autorizado (paso 6). |
 
 ## Cambiar de servidor más adelante
 
@@ -169,7 +187,7 @@ Haz un **simulacro** antes del lanzamiento: restaura esa copia en otra base y ar
 
 ## Lo que no se probó
 
-El backend y el frontend se probaron en esta computadora (SQLite y el servidor de desarrollo) y la función de
-Cloudflare se probó contra un servidor falso. **No se probó con Supabase, Render ni Cloudflare reales.** El primer
-despliegue es la prueba: si algo falla, revisa la tabla de problemas y los *logs* de Render
+La beta ya está publicada con Supabase, Render y Cloudflare. Las pruebas automáticas corren en SQLite, no en
+PostgreSQL. Falta comprobar en producción `PROXY_CLAVE` (paso 5) y hacer el simulacro
+de restaurar una copia de la base. Si algo falla, revisa la tabla de problemas y los *logs* de Render
 (**Logs**) y de Cloudflare (**tu Worker → Registros**).

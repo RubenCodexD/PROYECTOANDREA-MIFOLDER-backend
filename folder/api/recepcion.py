@@ -5,6 +5,7 @@ import re
 from datetime import datetime, time, timedelta
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
@@ -23,17 +24,15 @@ ESTADOS = ('entregado', 'no_aplica', 'falta')
 CODIGO = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ./_-]{0,39}')
 
 
-def cuenta_de(r):
-    """La cuenta de estudiante de esta recepción, si existe. Es para el personal (que ya ve esos datos):
-    mismo R.U. y al menos una palabra del nombre en común, así un error de tipeo en el nombre no la pierde.
-    (El estudiante, en cambio, necesita dos palabras para ver su trámite: ver `mi_tramite`.)"""
-    return next((u for u in Usuario.objects.filter(rol='estudiante', registro_universitario__contains=r.ru)
-                 if re.sub(r'\D', '', u.registro_universitario) == r.ru
-                 and palabras_de(u.nombre) & palabras_de(r.nombre)), None)
+def cuentas_de(r):
+    """Las cuentas de estudiante que dicen ser de esta recepción (mismo R.U. y al menos una palabra del nombre). El
+    personal comprueba con el carnet cuál es la suya y la vincula: solo esa ve el trámite."""
+    return [u for u in Usuario.objects.filter(rol='estudiante', is_active=True, registro_universitario__contains=r.ru)
+            if re.sub(r'\D', '', u.registro_universitario) == r.ru and palabras_de(u.nombre) & palabras_de(r.nombre)]
 
 
 def recepciones_de(u):
-    """Las recepciones de Kardex que corresponden a esta cuenta de estudiante (mismo criterio que `cuenta_de`)."""
+    """Las recepciones de Kardex que corresponden a esta cuenta de estudiante (mismo criterio que `cuentas_de`)."""
     ru = re.sub(r'\D', '', u.registro_universitario or '')
     if not ru:
         return []
@@ -42,11 +41,11 @@ def recepciones_de(u):
 
 
 def telefono_de(r):
-    """Celular para avisar: el anotado en la recepción o, si no, el de su cuenta (si aceptó que lo contacten)."""
+    """Celular para avisar: el anotado en la recepción o, si no, el de su cuenta (si aceptó que lo contacten).
+    Solo de la cuenta vinculada: otra persona pudo registrarse con este R.U. y poner su propio celular."""
     if r.telefono:
         return r.telefono
-    u = cuenta_de(r)
-    return u.telefono if u and u.contacto_aceptado else ''
+    return next((u.telefono for u in cuentas_de(r) if u.esta_vinculada and u.contacto_aceptado), '')
 
 
 def _mover(r, nombre, nota=''):
@@ -77,12 +76,16 @@ def recepcion_json(r, detalle=False):
         'registradoPor': r.registrado_nombre,
         'revisadoPor': r.revisado_nombre or None,
         'actualizado': iso(r.actualizado),
+        'version': r.version,
     }
     if detalle:
         datos['documentos'] = r.documentos
         datos['observaciones'] = r.observaciones
         datos['telefono'] = telefono_de(r)
         datos['telefonoPropio'] = r.telefono
+        datos['cuentas'] = [{'id': u.id, 'nombre': u.nombre, 'email': u.email, 'creado': iso(u.creado),
+                             'vinculada': u.esta_vinculada, 'vinculadaPor': u.vinculado_nombre if u.esta_vinculada else None}
+                            for u in cuentas_de(r)]
         datos['movimientos'] = [{'etapa': Recepcion.ETAPAS.get(m.etapa, m.etapa), 'codigo': m.codigo, 'nota': m.nota,
                                  'nombre': m.nombre, 'creado': iso(m.creado)} for m in r.movimientos.all()[:30]]
         datos['avisos'] = [{'canal': AvisoRecepcion.CANALES.get(a.canal, a.canal),
@@ -261,16 +264,18 @@ def recepciones(request):
     })
 
 
-def _recepcion(pk):
-    r = Recepcion.objects.filter(pk=pk).first()
+def _recepcion(pk, para_cambiar=False):
+    todas = Recepcion.objects.select_for_update() if para_cambiar else Recepcion.objects
+    r = todas.filter(pk=pk).first()
     if not r:
         raise ErrorApi('No encontramos esa recepción.', 404)
     return r
 
 
 @api('GET', 'PATCH', 'DELETE', permiso='recepcion', limite=120)
+@transaction.atomic
 def recepcion(request, pk):
-    r = _recepcion(pk)
+    r = _recepcion(pk, para_cambiar=request.method == 'PATCH')
     if request.method == 'DELETE':
         # Borrar solo lo puede el técnico (por ejemplo, si se registró dos veces por error).
         if not request.user.es_kardex:
@@ -279,6 +284,9 @@ def recepcion(request, pk):
         return JsonResponse({'ok': True})
     if request.method == 'PATCH':
         datos = cuerpo(request)
+        if 'version' in datos and datos['version'] != r.version:
+            raise ErrorApi(f'{r.revisado_nombre or "Otra persona"} cambió este folder mientras lo tenías abierto. '
+                           'Recarga la página para ver sus cambios y vuelve a hacer el tuyo.', 409)
         for campo, valor in _datos_estudiante(datos, parcial=True).items():
             setattr(r, campo, valor)
         if 'recibido' in datos:
@@ -318,6 +326,7 @@ def recepcion(request, pk):
         if 'observaciones' in datos:
             r.observaciones = str(datos['observaciones'] or '').strip()[:2000]
         r.revisado_nombre = request.user.nombre
+        r.version += 1
         _marcar_completo(r)
         r.save()
         if cambio:

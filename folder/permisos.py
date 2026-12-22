@@ -3,14 +3,20 @@ import json
 from functools import wraps
 
 from django.conf import settings
-from django.core.cache import cache
+from django.core.cache import caches
 from django.http import JsonResponse
+
+
+intentos = caches['intentos']
 
 
 def ip_de(request):
     """IP real del visitante. Detrás de proxies (nginx, Render), cada proxy agrega a
     X-Forwarded-For la IP de quien le habló; con PROXIES_CONFIABLES = n, la IP del visitante es
-    la n-ésima desde el final. Las de más a la izquierda las puede inventar cualquiera."""
+    la n-ésima desde el final. Las de más a la izquierda las puede inventar cualquiera.
+    Con PROXY_CLAVE la dice el Worker de Cloudflare (proxy.py ya comprobó la clave)."""
+    if settings.PROXY_CLAVE:
+        return request.META.get('HTTP_X_VISITANTE_IP', '') or request.META.get('REMOTE_ADDR', '')
     n = settings.PROXIES_CONFIABLES
     if n > 0:
         cadena = [x.strip() for x in request.META.get('HTTP_X_FORWARDED_FOR', '').split(',') if x.strip()]
@@ -21,16 +27,16 @@ def ip_de(request):
 
 # ---------- Límite de intentos (cuenta por minuto, en la caché del servidor) ----------
 def anotar_intento(llave, segundos=60):
-    cache.add(llave, 0, segundos)
+    intentos.add(llave, 0, segundos)
     try:
-        return cache.incr(llave)
+        return intentos.incr(llave)
     except ValueError:  # la llave venció justo entre add() e incr()
-        cache.set(llave, 1, segundos)
+        intentos.set(llave, 1, segundos)
         return 1
 
 
 def intentos_agotados(llave, maximo):
-    return cache.get(llave, 0) >= maximo
+    return intentos.get(llave, 0) >= maximo
 
 
 # ---------- Errores de la API ----------

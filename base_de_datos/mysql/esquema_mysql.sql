@@ -125,6 +125,16 @@ CREATE INDEX `folder_insc_nombre_36b57e_idx` ON `folder_inscrito` (`nombre`);
 ALTER TABLE `folder_comunicado` ADD COLUMN `enviado_por_id` bigint NULL , ADD CONSTRAINT `folder_comunicado_enviado_por_id_ae72842e_fk_folder_usuario_id` FOREIGN KEY (`enviado_por_id`) REFERENCES `folder_usuario`(`id`);
 CREATE INDEX `folder_comunicado_ru_c38cf274` ON `folder_comunicado` (`ru`);
 
+-- ===== folder.0015_seguridad =====
+ALTER TABLE `folder_recepcion` ADD COLUMN `version` integer UNSIGNED DEFAULT 1 NOT NULL CHECK (`version` >= 0);
+ALTER TABLE `folder_recepcion` ALTER COLUMN `version` DROP DEFAULT;
+ALTER TABLE `folder_usuario` ADD COLUMN `ru_vinculado` varchar(20) DEFAULT '' NOT NULL;
+ALTER TABLE `folder_usuario` ALTER COLUMN `ru_vinculado` DROP DEFAULT;
+ALTER TABLE `folder_usuario` ADD COLUMN `vinculado` datetime(6) NULL;
+ALTER TABLE `folder_usuario` ADD COLUMN `vinculado_nombre` varchar(120) DEFAULT '' NOT NULL;
+ALTER TABLE `folder_usuario` ALTER COLUMN `vinculado_nombre` DROP DEFAULT;
+CREATE INDEX `folder_usuario_ru_vinculado_97c69083` ON `folder_usuario` (`ru_vinculado`);
+
 -- ===== sessions.0001_initial =====
 CREATE TABLE `django_session` (`session_key` varchar(40) NOT NULL PRIMARY KEY, `session_data` longtext NOT NULL, `expire_date` datetime(6) NOT NULL);
 CREATE INDEX `django_session_expire_date_a5c62663` ON `django_session` (`expire_date`);

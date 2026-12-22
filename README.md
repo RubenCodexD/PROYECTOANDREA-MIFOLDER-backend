@@ -4,7 +4,7 @@ API de **Mi Folder**, la guía para armar los folders de titulación en Kardex
 (Ingeniería de Sistemas, UPEA). Hecha con **Python y Django**. Solo responde JSON en `/api/...`.
 
 La página (React) está en el repositorio **mi-folder-frontend**. En desarrollo Vite reenvía
-`/api` a este servidor y en producción lo hace nginx: el navegador ve un solo dominio, así que la
+`/api` a este servidor y en producción lo hace Cloudflare (o nginx): el navegador ve un solo dominio, así que la
 sesión y la protección CSRF funcionan sin CORS.
 
 ## Qué hace
@@ -62,7 +62,7 @@ Ese `.env` de ejemplo sirve **solo para probar en una computadora**. En el servi
 `SECRET_KEY` propia y no se pone `DEBUG=true`.
 
 Para programar no hace falta instalar ninguna base de datos: usa SQLite (`db.sqlite3`) mientras
-`DATABASE_URL` esté vacía. La base oficial publicada es **MySQL** (ver "Base de datos").
+`DATABASE_URL` esté vacía. La beta publicada usa **PostgreSQL** en Supabase; también funciona con **MySQL** (ver "Base de datos").
 
 **Cuenta del Técnico Académico de Kardex (solo en tu computadora):** `kardex@mifolder.test` / `kardex2026`.
 Es la cuenta principal: desde el panel, en **Personal y permisos**, crea las cuentas del auxiliar de
@@ -98,6 +98,7 @@ python manage.py test
 | `folder/api/panel.py` | El panel de Kardex: estadísticas, seguimiento, notas, contraseñas, colación. |
 | `folder/api/validar.py` | Validaciones pequeñas que usan todas las vistas. |
 | `folder/permisos.py` | Quién entra a cada dirección (`@api(...)`) y el límite de pedidos por minuto. |
+| `folder/proxy.py` | Con `PROXY_CLAVE`, solo acepta lo que llega por la página (Worker de Cloudflare). |
 | `folder/models.py` | Las tablas como clases de Python. |
 | `folder/forms.py` | Validación de formularios (registro, contraseñas, notas, colación). |
 | `folder/calculos.py` | Las cuentas del panel: avance, vencimiento de la tenencia de documentos, estudiantes "estancados". |
@@ -122,6 +123,10 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | `GET` / `PATCH /api/cuenta` · `POST /api/cuenta/clave` | con sesión | Mis datos · cambiar contraseña. |
 | `GET /api/catalogo` | todos | La guía, el proceso, la versión de cada folder y la fecha de colación. |
 | `PUT /api/catalogo/<folder>` | Kardex | Guardar un folder (manda la `version` que leyó). |
+| `GET /api/salud` | todos | Comprueba que el servidor y la base responden (para el aviso que lo mantiene despierto). |
+| `GET /api/convocatorias` · `GET /api/convocatorias/<id>/archivo` · `GET /api/convocatorias/<id>/portada` | todos | Lista de convocatorias · el PDF o la imagen · su portada. |
+| `POST /api/convocatorias/publicar` | todo el personal | Publicar una convocatoria (PDF o imagen, máximo 3 MB). |
+| `DELETE /api/convocatorias/<id>` | quien la publicó o el técnico | Borrarla. |
 | `POST /api/cartas` | todos | Contar una carta generada (solo el tipo). |
 | `GET` / `PUT /api/avance` | con sesión | Mi avance. |
 | `POST /api/seguimiento` | con sesión | Pausar o retomar mi trámite. |
@@ -130,11 +135,12 @@ con el valor de la cookie `csrftoken` (la deja `GET /api/sesion`).
 | `POST /api/comunicados/<id>/leido` | el estudiante | Marca el mensaje como leído. |
 | `GET /api/comunicar` | permiso `comunicar` | Folders en trámite: a quién falta avisar, quién volvió. |
 | `POST /api/recepciones/<id>/avisos` | permiso `recepcion` o `comunicar` | Deja constancia de que el personal avisó al estudiante (WhatsApp, correo o llamada). |
-| `GET /api/mi-tramite` | con sesión | Lo que Kardex registró en recepción del folder del estudiante (se une por R.U. y nombre). |
+| `GET /api/mi-tramite` | con sesión | Lo que Kardex registró en recepción del folder del estudiante. Solo si Kardex vinculó la cuenta con su carnet; si no, responde `sinVincular`. |
 | `GET /api/panel?buscar=&pagina=` | permiso `ver_panel` | Estadísticas, seguimiento (50 por página) y últimos cambios de la guía. |
 | `GET /api/panel/estudiantes/<id>` | permiso `ver_panel` | Ficha e historial de un estudiante. |
 | `POST /api/panel/estudiantes/<id>/notas` | permiso `notas` | Nota en el historial (queda con el nombre de quien la escribió). |
 | `POST /api/panel/estudiantes/<id>/clave` | permiso `claves` | Contraseña nueva para un estudiante. |
+| `POST /api/panel/estudiantes/<id>/vincular` | permiso `recepcion` o `claves` | El personal vio su carnet: la cuenta ya ve su trámite y sus mensajes (`{"vinculada": true}`; `false` lo deshace). |
 | `PUT /api/panel/colacion` | permiso `colacion` | Fecha límite del acto de colación. |
 | `GET` · `POST /api/personal` | técnico | Lista del personal e historial · crear una cuenta (devuelve la contraseña una vez). |
 | `PATCH /api/personal/<id>` | técnico | Cambiar cargo, permisos, nombre o desactivar / activar. |
@@ -179,9 +185,9 @@ cambia cada gestión, pero las pantallas son las mismas: solo se crean o desacti
 | Persona | Cómo entra | Qué ve al entrar (menú **Kardex**) | ¿La Lic. Naty da permisos? |
 | --- | --- | --- | --- |
 | **Técnico Kardex Académico Universitario** | Su cuenta la crea el servidor la primera vez (`KARDEX_EMAIL` y `KARDEX_PASSWORD`, ver "Publicar"). | Todo: recepción, informes, actas y memos, seguimiento de estudiantes, editar la guía y **Personal y permisos**. | No: tiene todos los permisos. |
-| **Auxiliar de Kardex** | La técnica crea su cuenta en **Kardex → Personal y permisos → Agregar** (cargo "Auxiliar de Kardex"). La página muestra una contraseña una sola vez: se la entrega en persona. | **Recepción de folders**: registra nombre, C.I., expedido y R.U. (o los lee del récord), el tipo de folder y revisa con checks cada documento. Queda la hora. También el seguimiento de estudiantes. | Sí. Al crearlo ya vienen marcados: recepción, ver el panel, notas y contraseñas. Se pueden cambiar. |
-| **Consultor(a)** | Igual: la técnica crea su cuenta (cargo "Consultor(a) de Kardex"). | **Actas y memorándums de defensa**: sube el Excel (hoja DATOS) y descarga el acta y los memos en Word (.zip) o la planilla en Excel. | Sí. Al crearlo ya viene marcado: actas y memorándums. |
-| **Becarios** | Igual: la técnica crea una cuenta para cada becario (cargo "Becario(a) de Kardex"). | **Informes técnicos TUS**: sube el récord y se llenan solos nombre, C.I., expedido, R.U., tipo (1 o 2 planes) y las gestiones; descarga el Word. | Sí. Al crearlo ya viene marcado: informes técnicos TUS. |
+| **Auxiliar de Kardex** | La técnica crea su cuenta en **Kardex → Personal y permisos → Agregar** (cargo "Auxiliar de Kardex"). La página muestra una contraseña una sola vez: se la entrega en persona. | **Recepción de folders**: registra nombre, C.I., expedido y R.U. (o los lee del récord), el tipo de folder y revisa con checks cada documento. Queda la hora. También el seguimiento de estudiantes. | Sí. Al crearlo ya vienen marcados: recepción, comunicar, ver el panel, notas y contraseñas. Se pueden cambiar. |
+| **Consultor(a)** | Igual: la técnica crea su cuenta (cargo "Consultor(a) de Kardex"). | **Actas y memorándums de defensa**: sube el cronograma de defensa (o un Excel con hoja DATOS) y descarga el acta y los memos en Word (.zip) o la planilla en Excel. | Sí. Al crearlo ya vienen marcados: comunicar, y actas y memorándums. |
+| **Becarios** | Igual: la técnica crea una cuenta para cada becario (cargo "Becario(a) de Kardex"). | **Informes técnicos TUS**: sube el récord y se llenan solos nombre, C.I., expedido, R.U., tipo (1 o 2 planes) y las gestiones; descarga el Word. | Sí. Al crearlo ya vienen marcados: comunicar e informes técnicos TUS. |
 
 **Personal y estudiantes son cuentas distintas.** El personal ingresa con **usuario y contraseña** en
 `/personal/ingresar` (sin Google ni registro). Los estudiantes ingresan o se inscriben en `/ingresar` y
@@ -219,7 +225,9 @@ el **historial del personal** (quién creó cada cuenta y cambió permisos) y qu
 3. En Técnico Superior y Licenciatura, antes de registrar una ventana pide confirmar qué venció el
    estudiante: todo 6º (Técnico Superior **con monografía**), todo 8º (**directo**) o todo incluido
    Taller de Grado II (Licenciatura). Las **modalidades** se registran sin esa ventana.
-4. En la revisión puede ver la **imagen de ejemplo** de cada documento.
+4. **Cuenta del estudiante:** con su carnet a la vista, el auxiliar pulsa **Vi su carnet: vincular**. Hasta entonces la
+   cuenta no ve el trámite ni los mensajes, porque el R.U. y el nombre los puede escribir cualquiera. En la revisión puede
+   ver la **imagen de ejemplo** de cada documento. Si dos personas cambian el mismo folder, la segunda recibe un aviso.
 5. Para entregar: **Carta de conformidad (PDF)**. Pregunta el año de gestión del estudiante, lleva solo
    su firma y puede marcar el folder como **despachado**; en la lista se ve el estado y el trámite.
 6. **Seguimiento del trámite** (en el detalle de la recepción). Después de recibir el folder, el personal anota
@@ -259,7 +267,8 @@ La pantalla debe estar en **https** en producción; el frontend ya permite los d
 
 ## Base de datos
 
-**MySQL 8** es la base oficial publicada. En tu computadora puedes seguir usando SQLite
+La beta publicada usa **PostgreSQL** en Supabase (ver [DESPLIEGUE.md](DESPLIEGUE.md)). También funciona con **MySQL 8**; los pasos
+de abajo son para MySQL. En tu computadora puedes seguir usando SQLite
 (`db.sqlite3`) dejando `DATABASE_URL` vacía; las tablas son las mismas porque las crea Django.
 
 1. Crea la base y su usuario con [`base_de_datos/mysql/crear_base.sql`](base_de_datos/mysql/crear_base.sql)
@@ -281,7 +290,7 @@ gratis no conserva archivos. Código: `folder/api/convocatorias.py`.
 
 ## Publicar en Render
 
-> **Guía paso a paso (Supabase + Render + Cloudflare Pages, todo gratis): [DESPLIEGUE.md](DESPLIEGUE.md).**
+> **Guía paso a paso (Supabase + Render + Cloudflare Workers, todo gratis; es la que usa la beta): [DESPLIEGUE.md](DESPLIEGUE.md).**
 > La base puede ser **PostgreSQL** (`DATABASE_URL=postgresql://...` y `POSTGRES_SSL=true`) además de MySQL.
 
 1. Ten una base **MySQL 8** creada con `base_de_datos/mysql/crear_base.sql` (en tu servidor o en un
@@ -313,7 +322,9 @@ gratis no conserva archivos. Código: `folder/api/convocatorias.py`.
 - `DEBUG` apagado por defecto; la cuenta de Kardex nunca se crea con la contraseña de ejemplo al publicar.
 - La API responde con `Content-Security-Policy: default-src 'none'`.
 - Historial de cambios de la guía: quién cambió qué folder y cuándo (se ve en el panel).
-- Las cartas y los avisos de pausa también tienen límite por minuto.
+- En un equipo donde la persona ya ingresó, los intentos fallidos de otros no la dejan fuera (cookie firmada `equipo`).
+- Las cartas y los avisos de pausa también tienen límite por minuto; el registro, 60 cuentas nuevas por hora y conexión.
+- El avance solo guarda los datos que usa la página (máximo 150 KB).
 - Las cuentas nuevas siempre son de estudiante; el rol `kardex` (técnico) solo se asigna desde la base de datos.
 - El personal solo puede lo que el técnico le marcó; cada pedido se revisa en el servidor. Las
   contraseñas que da el técnico se muestran una sola vez y la página pide cambiarlas.

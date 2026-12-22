@@ -70,6 +70,11 @@ class Usuario(AbstractBaseUser):
     # Celular (8 dígitos, sin +591) para que Kardex avise de su trámite, y cuándo aceptó que lo contacten.
     telefono = models.CharField('Celular', max_length=20, blank=True)
     contacto_aceptado = models.DateTimeField(null=True, blank=True)
+    # R.U. que Kardex comprobó con el carnet (solo números). Mientras sea igual a su R.U., la cuenta ve su trámite y sus
+    # mensajes: el R.U. y el nombre los puede escribir cualquiera. Si cambia su R.U., se vuelve a comprobar.
+    ru_vinculado = models.CharField('R.U. comprobado', max_length=20, blank=True, default='', db_index=True)
+    vinculado = models.DateTimeField(null=True, blank=True)
+    vinculado_nombre = models.CharField('Quién lo comprobó', max_length=120, blank=True, default='')
     creado = models.DateTimeField(auto_now_add=True)
 
     USERNAME_FIELD = 'email'
@@ -110,6 +115,11 @@ class Usuario(AbstractBaseUser):
         if elegidos & cls.DENTRO_DEL_PANEL:
             elegidos.add('ver_panel')
         return [p for p in cls.PERMISOS if p in elegidos]
+
+    @property
+    def esta_vinculada(self):
+        """¿Kardex comprobó con el carnet que este R.U. es de esta persona?"""
+        return bool(self.ru_vinculado) and re.sub(r'\D', '', self.registro_universitario) == self.ru_vinculado
 
     @property
     def primer_nombre(self):
@@ -339,6 +349,8 @@ class Recepcion(models.Model):
     registrado_nombre = models.CharField(max_length=120)
     revisado_nombre = models.CharField(max_length=120, blank=True)  # quién hizo el último cambio
     actualizado = models.DateTimeField(auto_now=True)
+    # Sube en 1 con cada cambio: si dos personas revisan el mismo folder, la segunda recibe un aviso.
+    version = models.PositiveIntegerField(default=1)
 
     class Meta:
         ordering = ['-recibido', '-id']

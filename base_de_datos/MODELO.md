@@ -1,8 +1,8 @@
 # Modelo de la base de datos · Mi Folder
 
-La base oficial publicada es **MySQL 8**. Para programar, en tu computadora puede ser **SQLite**
-(`db.sqlite3`, sin instalar nada) y también se puede usar **Turso** (SQLite en la nube). Las tablas
-son las mismas en las tres porque las crea Django desde `folder/models.py`.
+La beta publicada usa **PostgreSQL** (Supabase). También funciona con **MySQL 8**. Para programar, en tu
+computadora puede ser **SQLite** (`db.sqlite3`, sin instalar nada) o **Turso** (SQLite en la nube). Las tablas
+son las mismas en todas porque las crea Django desde `folder/models.py`.
 
 | Archivo | Para qué |
 | --- | --- |
@@ -11,8 +11,8 @@ son las mismas en las tres porque las crea Django desde `folder/models.py`.
 | `mysql/esquema_mysql.sql` | Las tablas en SQL de MySQL, para revisarlas en Toad (las crea `migrate`). |
 | `mysql/generar_esquema.py` | Vuelve a generar `esquema_mysql.sql` sin necesitar un servidor MySQL. |
 | `esquema.sql` | Solo las tablas en SQL de SQLite (vacías). |
-| `mi_folder.sql` | Base SQLite completa: tablas + la guía de 38 requisitos + la cuenta de Kardex. |
-| `../db.sqlite3` | La misma base completa, lista para usar con `python manage.py runserver`. |
+| `mi_folder.sql` | Base SQLite completa: tablas + la guía de 38 requisitos, sin cuentas (la del técnico la crea `cargar_guia`). |
+| `../db.sqlite3` | Tu base local. No está en GitHub: la crean `migrate` y `cargar_guia`. |
 
 Las tablas se definen en `folder/models.py`; los archivos `.sql` salen de las migraciones
 (`python manage.py migrate` + `python manage.py cargar_guia`). Si cambias un modelo, crea la migración
@@ -141,13 +141,15 @@ Cuentas de estudiantes y del personal de Kardex.
 | `nombre` | varchar(120) | Nombres y apellidos. |
 | `registro_universitario` | varchar(40) | Opcional (texto vacío). |
 | `rol` | varchar(20) | `estudiante` (por defecto), `kardex` (Técnico Académico de Kardex), `auxiliar`, `consultor` o `becario`. |
-| `permisos` | json | Solo para auxiliar, consultor y becario: lista con `ver_panel`, `notas`, `claves`, `guia`, `colacion`. El técnico los marca en "Personal y permisos". El técnico tiene todos sin necesitar esta lista. |
+| `permisos` | json | Solo para auxiliar, consultor y becario: lista con `ver_panel`, `notas`, `claves`, `guia`, `colacion`, `recepcion`, `comunicar`, `informes`, `documentos`. El técnico los marca en "Personal y permisos". El técnico tiene todos sin necesitar esta lista. |
 | `is_active` | bool | `true` por defecto. `false` = el técnico desactivó la cuenta: no puede ingresar y pierde su sesión. |
 | `cargo_texto` | varchar(80) | Opcional: cómo sale su cargo en el pie (por ejemplo "Consultora Kardex"). Vacío = el nombre del cargo. |
 | `debe_cambiar_clave` | bool | `true` cuando el técnico le dio la contraseña; vuelve a `false` cuando la persona la cambia. |
 | `telefono` | varchar(20) | Celular de 8 dígitos (sin +591) para avisarle de su trámite. Vacío si no lo escribió. |
 | `contacto_aceptado` | datetime | Cuándo aceptó que Kardex lo contacte. NULL si no. |
 | `google_sub` | varchar(64) | **Único**, puede ser NULL. Identificador de su cuenta de Google si ingresa con Google (solo estudiantes). |
+| `ru_vinculado` | varchar(20) | R.U. que Kardex comprobó con el carnet (solo números, con índice). La cuenta ve su trámite mientras sea igual a su R.U. |
+| `vinculado`, `vinculado_nombre` | datetime, varchar(120) | Cuándo y quién lo comprobó. |
 | `creado` | datetime | Fecha de registro. |
 
 ### `folder_avance` (modelo `Avance`)
@@ -247,6 +249,7 @@ Folders recibidos en Kardex. Los registra el auxiliar de Kardex; el técnico ve 
 | `registrado_por_id` | bigint | FK → `folder_usuario.id` (quien registró). NULL si se borra la cuenta. |
 | `registrado_nombre`, `revisado_nombre` | varchar(120) | Quién registró y quién hizo la última revisión (copias). |
 | `actualizado` | datetime | Última revisión. |
+| `version` | integer | Sube en 1 con cada cambio: si dos personas revisan el mismo folder, la segunda recibe un aviso. |
 | `requisito` | varchar(20) | `ts_monografia`, `ts_directo` o `licenciatura` (lo confirmado al recibir). |
 | `despachado`, `despachado_nombre` | datetime, varchar(120) | Cuándo se entregó con carta de conformidad y quién. |
 | `etapa` | varchar(20) | Dónde está el trámite: `kardex` (por defecto), `registros`, `vicerrectorado`, `listo` (volvió a Kardex: puede recogerlo) o `entregado` (solo al despachar con la carta). |
@@ -363,7 +366,8 @@ Se activa solo cuando `.env` tiene `TURSO_DATABASE_URL`. Los comandos `python ma
      ```
      turso db create mi-folder --from-file db.sqlite3
      ```
-   - Desde el archivo SQL: `turso db shell mi-folder < base_de_datos/mi_folder.sql`
+   - Desde el archivo SQL: `turso db shell mi-folder < base_de_datos/mi_folder.sql` y después `python manage.py cargar_guia`
+     (crea la cuenta del técnico)
 3. Saca la URL y un token:
    ```
    turso db show mi-folder --url

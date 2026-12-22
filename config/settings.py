@@ -50,6 +50,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'folder.proxy.SoloDesdeLaPagina',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -131,10 +132,21 @@ AUTH_PASSWORD_VALIDATORS = [
 # Cuántos proxies de confianza hay delante de Django (para saber la IP real del visitante en
 # los límites de intentos). 0 = usar la dirección de la conexión. Ver README ("Publicar").
 PROXIES_CONFIABLES = int(os.environ.get('PROXIES_CONFIABLES', '0') or 0)
-# Contraseña pública de ejemplo de la cuenta de Kardex: el panel avisa si todavía se usa.
+# Clave que comparten este servidor y el Worker de Cloudflare (ver folder/proxy.py y DESPLIEGUE.md). Con ella, la IP
+# del visitante la dice el Worker y PROXIES_CONFIABLES ya no se usa. Vacía = apagado.
+PROXY_CLAVE = os.environ.get('PROXY_CLAVE', '').strip()
+# Los contadores de intentos van en su propia caché, con mucho lugar. La caché de fábrica guarda solo 300 datos: con
+# muchas visitas se borraban los contadores y el límite de intentos volvía a cero.
+CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'general',
+                'OPTIONS': {'MAX_ENTRIES': 20_000}},
+    'intentos': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'intentos',
+                 'OPTIONS': {'MAX_ENTRIES': 100_000}},
+}
 # ID de cliente de "Ingresar con Google" (Google Cloud Console). Vacío = el botón no aparece.
 GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '').strip()
 
+# Contraseña pública de ejemplo de la cuenta de Kardex: el panel avisa si todavía se usa.
 CLAVE_KARDEX_EJEMPLO = 'kardex2026'
 
 # Sesión: dura 2 horas sin actividad (con "Recordarme" se amplía a 30 días al ingresar).

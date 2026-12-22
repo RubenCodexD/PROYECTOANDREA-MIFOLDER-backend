@@ -5,7 +5,7 @@ import os
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.core.cache import cache
+from django.core.cache import caches
 from django.core.management import call_command
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.utils import timezone
@@ -16,7 +16,7 @@ from .permisos import ip_de
 
 class Base(TestCase):
     def setUp(self):
-        cache.clear()
+        caches['intentos'].clear()
         with override_settings(DEBUG=True):  # en desarrollo se permite la contraseña de ejemplo
             call_command('cargar_guia', verbosity=0)
         self.kardex = Usuario.objects.get(rol='kardex')
@@ -35,6 +35,12 @@ class Base(TestCase):
         u = Usuario.objects.filter(email__iexact=email).first()
         ambito = 'personal' if u and u.rol != 'estudiante' else 'estudiante'
         return self.json('post', '/api/sesion', {'email': email, 'password': clave, 'ambito': ambito})
+
+    def vincular(self, u):
+        """Como si Kardex hubiera visto su carnet."""
+        u.ru_vinculado = ''.join(c for c in u.registro_universitario if c.isdigit())
+        u.save()
+        return u
 
     def avance_de(self, u, fechas=None, marcados=None):
         Avance.objects.create(usuario=u, nivel='azul', marcados=marcados or {}, fechas=fechas or {})
@@ -406,7 +412,8 @@ class PanelTest(Base):
         self.assertEqual(detalle['historial'][0]['detalle'], 'Kardex le dio una contraseña nueva.')
         self.assertNotIn(clave, json.dumps(detalle))  # se muestra una sola vez
         self.client.delete('/api/sesion')
-        self.assertEqual(self.ingresar('ana@x.com', clave).status_code, 200)
+        r = self.ingresar('ana@x.com', clave)
+        self.assertEqual((r.status_code, r.json()['usuario']['debeCambiarClave']), (200, True))  # se le pide cambiarla
 
     def test_el_panel_busca_pagina_y_avisa_la_clave_de_ejemplo(self):
         self.estudiante('a@x.com', nombre='Ana Quispe', registro_universitario='200111')
@@ -682,6 +689,16 @@ class RecepcionTest(Base):
         self.assertEqual(self.json('patch', f'/api/recepciones/{d["id"]}', {'documentos': {'inventado': 'entregado'}}).status_code, 422)
         self.assertEqual(self.json('patch', f'/api/recepciones/{d["id"]}', {'documentos': {codigos[0]: 'quizas'}}).status_code, 422)
 
+    def test_dos_personas_no_se_borran_los_cambios(self):
+        d = self.registrar().json()['recepcion']
+        url, codigos = f'/api/recepciones/{d["id"]}', [x['codigo'] for x in d['documentos']]
+        r = self.json('patch', url, {'documentos': {codigos[0]: 'entregado'}, 'version': d['version']})
+        self.assertEqual((r.status_code, r.json()['recepcion']['version']), (200, d['version'] + 1))
+        r = self.json('patch', url, {'documentos': {codigos[0]: 'falta'}, 'version': d['version']})  # abrió antes del cambio
+        self.assertEqual(r.status_code, 409)
+        self.assertIn('Ana Auxiliar', r.json()['message'])
+        self.assertEqual(Recepcion.objects.get().documentos[0]['estado'], 'entregado')
+
     def test_datos_invalidos_y_repetidos(self):
         r = self.registrar(ci='abc', ru='12x', expedido='XX', nombre='')
         self.assertEqual(r.status_code, 422)
@@ -938,15 +955,20 @@ class ContactoYEtapasTest(Base):
         r = self.recibir()
         self.client.logout()
         self.registro(nombre='Ana Perex', **{'registro_universitario': '200012345'})  # una sola palabra coincide
-        self.assertEqual(self.client.get('/api/mi-tramite').json()['recepciones'], [])  # el estudiante: exige dos
+        self.assertTrue(self.client.get('/api/mi-tramite').json()['sinVincular'])
         self.client.force_login(self.aux)
-        self.assertEqual(self.client.get(f'/api/recepciones/{r["id"]}').json()['recepcion']['telefono'], '70012345')
+        ver = lambda: self.client.get(f'/api/recepciones/{r["id"]}').json()['recepcion']
+        # Sin vincular no se usa su celular: podría ser de otra persona que escribió este R.U.
+        self.assertEqual((ver()['telefono'], ver()['cuentas'][0]['vinculada']), ('', False))
+        self.assertEqual(self.json('post', f'/api/panel/estudiantes/{ver()["cuentas"][0]["id"]}/vincular', {'vinculada': True}).status_code, 200)
+        self.assertEqual((ver()['telefono'], ver()['cuentas'][0]['vinculadaPor']), ('70012345', 'Ana Auxiliar'))
 
     def test_el_estudiante_ve_etapa_y_codigo_y_el_personal_registra_avisos(self):
         r = self.recibir()
         self.json('patch', f'/api/recepciones/{r["id"]}', {'etapa': 'registros', 'codigo': 'RA-1'})
         self.client.logout()
         self.registro(nombre='Ana Perez Quispe', **{'registro_universitario': '200012345'})
+        self.vincular(Usuario.objects.get(email='ana@example.com'))
         t = self.client.get('/api/mi-tramite').json()
         e = t['recepciones'][0]
         self.assertEqual((e['tipo'], e['etapa'], e['codigo'], len(e['movimientos'])), ('azul', 'registros', 'RA-1', 2))
@@ -1069,7 +1091,8 @@ class MiTramiteTest(Base):
 
     def estudiante_con(self, nombre, ru):
         u = Usuario.objects.create_user('est@x.com', 'clave-larga-2026', nombre=nombre, registro_universitario=ru)
-        self.client.force_login(u)
+        self.client.force_login(self.vincular(u))
+        return u
 
     def test_ve_su_recepcion_y_se_actualiza_con_lo_que_hace_el_personal(self):
         r = self.crear()
@@ -1087,6 +1110,42 @@ class MiTramiteTest(Base):
         self.crear()
         self.estudiante_con('Maria Lopez Rojas', '200012345')  # mismo R.U., otro nombre
         self.assertEqual(self.client.get('/api/mi-tramite').json()['recepciones'], [])
+
+    def test_escribir_el_ru_y_el_nombre_de_otro_no_muestra_nada(self):
+        """Cualquiera puede registrarse con datos ajenos: hasta que Kardex vea el carnet no hay trámite ni mensajes."""
+        self.crear()
+        c = Comunicado.objects.create(ru='200012345', ci='1', nombre='PEREZ QUISPE JUAN', motivo='libre', mensaje='Privado',
+                                      en_pagina=True, enviado_nombre='Aux')
+        intruso = self.estudiante('intruso@x.com', nombre='Juan Perez Quispe', registro_universitario='200012345')
+        self.client.force_login(intruso)
+        self.assertEqual(self.client.get('/api/mi-tramite').json(),
+                         {'sinRu': False, 'sinVincular': True, 'recepciones': [], 'comunicados': []})
+        self.assertEqual(self.client.post(f'/api/comunicados/{c.pk}/leido').status_code, 404)
+
+    def test_si_cambia_su_ru_se_vuelve_a_comprobar(self):
+        self.crear(ru='200099999')
+        self.estudiante_con('Juan Perez Quispe', '200012345')
+        self.json('patch', '/api/cuenta', {'nombre': 'Juan Perez Quispe', 'registro_universitario': '200099999'})
+        self.assertTrue(self.client.get('/api/mi-tramite').json()['sinVincular'])
+
+    def test_vincular_pide_permiso_y_es_una_sola_cuenta_por_ru(self):
+        a = self.estudiante('a@x.com', nombre='Juan Perez', registro_universitario='200012345')
+        b = self.estudiante('b@x.com', nombre='Juan Perez', registro_universitario='R.U. 200012345')
+        url = lambda u: f'/api/panel/estudiantes/{u.pk}/vincular'
+        beca = Usuario.objects.create_user('beca', 'clave-beca-2026', nombre='Beca', rol='becario', permisos=['comunicar'])
+        for quien, estado in ((a, 403), (beca, 403), (self.kardex, 200)):
+            self.client.force_login(quien)
+            self.assertEqual(self.json('post', url(a), {'vinculada': True}).status_code, estado)
+        self.json('post', url(b), {'vinculada': True})
+        a.refresh_from_db(), b.refresh_from_db()
+        self.assertEqual((a.esta_vinculada, b.esta_vinculada), (False, True))
+        self.assertIn('vio su carnet', b.seguimientos.first().detalle)
+        self.json('post', url(b), {'vinculada': False})
+        b.refresh_from_db()
+        self.assertFalse(b.esta_vinculada)
+        sin_ru = self.estudiante('c@x.com')
+        self.assertEqual(self.json('post', url(sin_ru), {'vinculada': True}).status_code, 422)
+        self.assertEqual(self.json('post', url(a), {'vinculada': 'si'}).status_code, 422)
 
     def test_sin_ru_lo_avisa_y_pide_sesion(self):
         self.estudiante_con('Juan Perez Quispe', '')
@@ -1167,11 +1226,15 @@ class ComunicadosTest(Base):
         self.assertEqual(self.ver()['cuentas'], {'todos': 2, 'comunicados': 1, 'sin_comunicar': 1})
         self.assertEqual([f['ci'] for f in self.ver(filtro='sin_comunicar')['filas']], ['7654321'])
         pk = Comunicado.objects.get().pk
-        otro = self.estudiante(nombre='Maria Lopez', registro_universitario='200012345')  # mismo R.U., otro nombre
+        otro = self.vincular(self.estudiante(nombre='Maria Lopez', registro_universitario='200012345'))  # mismo R.U., otro nombre
         self.client.force_login(otro)
         self.assertEqual(self.client.get('/api/mi-tramite').json()['comunicados'], [])
         self.assertEqual(self.client.post(f'/api/comunicados/{pk}/leido').status_code, 404)
-        self.client.force_login(self.estudiante('juan@x.com', nombre='Juan Perez', registro_universitario='200012345'))
+        juan = self.estudiante('juan@x.com', nombre='Juan Perez', registro_universitario='200012345')
+        self.client.force_login(self.beca)
+        f = self.ver(filtro='comunicados')['filas'][0]
+        self.assertEqual((f['tieneCuenta'], f['cuentaSinVincular']), (False, True))
+        self.client.force_login(self.vincular(juan))
         m = self.client.get('/api/mi-tramite').json()['comunicados']
         self.assertEqual((len(m), m[0]['mensaje'], m[0]['leido']), (1, 'Traiga su fotocopia', False))
         self.assertNotIn('nombre', m[0])  # no ve quién del personal lo escribió
@@ -1217,6 +1280,76 @@ class ComunicadosTest(Base):
         self.assertEqual((self.client.get('/api/comunicados').status_code, self.enviar().status_code), (403, 403))
         self.client.force_login(self.estudiante())
         self.assertEqual((self.client.get('/api/comunicados').status_code, self.enviar().status_code), (403, 403))
+
+
+class AbusosTest(Base):
+    """Correcciones de la revisión de seguridad del 22/12/2026."""
+
+    def entrar(self, cliente, clave='kardex2026', **extra):
+        return cliente.post('/api/sesion', json.dumps({'email': 'kardex@mifolder.test', 'password': clave, 'ambito': 'personal'}),
+                            content_type='application/json', **extra)
+
+    def test_no_se_puede_dejar_fuera_al_tecnico_en_su_equipo(self):
+        suyo = Client()
+        self.assertEqual(self.entrar(suyo).status_code, 200)
+        suyo.delete('/api/sesion')
+        for i in range(30):
+            self.entrar(Client(), 'mala', REMOTE_ADDR=f'203.0.113.{i // 5}')
+        self.assertEqual(self.entrar(Client(), REMOTE_ADDR='198.51.100.7').status_code, 429)  # equipo desconocido
+        self.assertEqual(self.entrar(suyo, REMOTE_ADDR='203.0.113.0').status_code, 200)  # el suyo, aun con la misma IP
+        for _ in range(15):
+            self.entrar(suyo, 'mala')
+        self.assertEqual(self.entrar(suyo).status_code, 429)  # ese equipo también tiene su límite
+
+    def test_la_cookie_del_equipo_no_sirve_para_otra_cuenta_ni_cambiada(self):
+        ajeno = Client()
+        self.estudiante('ana@x.com')
+        self.json('post', '/api/sesion', {'email': 'ana@x.com', 'password': 'secreta123'}, cliente=ajeno)
+        ajeno.delete('/api/sesion')
+        self.assertTrue(ajeno.cookies['equipo']['httponly'])
+        for _ in range(5):
+            self.entrar(ajeno, 'mala')
+        self.assertEqual(self.entrar(ajeno).status_code, 429)
+        ajeno.cookies['equipo'] = ajeno.cookies['equipo'].value[:-2] + 'xx'
+        self.assertEqual(self.entrar(ajeno).status_code, 429)
+
+    def test_muchas_visitas_no_borran_los_contadores(self):
+        for _ in range(5):
+            self.ingresar('kardex@mifolder.test', 'mala')
+        for i in range(2000):
+            caches['intentos'].add(f'api:otra:{i}', 0, 60)
+        self.assertEqual(self.ingresar('kardex@mifolder.test', 'mala').status_code, 429)
+
+    @override_settings(PROXY_CLAVE='clave-del-worker')
+    def test_solo_se_entra_por_la_pagina_y_la_ip_la_dice_el_worker(self):
+        self.assertEqual(self.client.get('/api/catalogo').status_code, 403)
+        self.assertEqual(self.client.get('/api/catalogo', HTTP_X_PROXY_CLAVE='otra').status_code, 403)
+        self.assertEqual(self.client.get('/api/catalogo', HTTP_X_PROXY_CLAVE='clave-del-worker').status_code, 200)
+        self.assertEqual((self.client.get('/api/salud').status_code, self.client.get('/').status_code), (200, 200))
+        pedido = RequestFactory().get('/', HTTP_X_FORWARDED_FOR='1.2.3.4, 9.9.9.9', HTTP_X_VISITANTE_IP='8.8.8.8')
+        self.assertEqual(ip_de(pedido), '8.8.8.8')
+
+    def test_el_avance_solo_guarda_lo_que_usa_la_pagina(self):
+        self.client.force_login(self.estudiante())
+        base = {'level': 'azul', 'progress': {}, 'excluded': {}, 'dates': {}}
+        compra = {'quantity': 70, 'cost': 210, 'total': 220, 'lines': 21, 'plans': [3, 4], 'basura': 'x'}
+        r = self.json('put', '/api/avance', {**base, 'workflow': {
+            'azul': {'screened': True, 'delivered': 'si', 'otro': 'A' * 1000, 'purchase': compra}, 'naranja': {'purchase': None}}})
+        self.assertEqual(r.status_code, 200)
+        del compra['basura']
+        self.assertEqual(Avance.objects.get().tramite, {
+            'azul': {'screened': True, 'delivered': False, 'returned': False, 'purchase': compra},
+            'naranja': {'screened': False, 'delivered': False, 'returned': False, 'purchase': None}})
+        r = self.json('put', '/api/avance', {**base, 'workflow': {'azul': {'x': 'A' * 200_000}}})
+        self.assertEqual(r.status_code, 413)
+
+    def test_las_cuentas_nuevas_por_conexion_tienen_limite(self):
+        def crear(i):
+            return self.json('post', '/api/registro', {
+                'nombre': 'Ana Quispe', 'email': f'n{i}@x.com', 'password': 'secreta123', 'confirmar': 'secreta123',
+                'telefono': '70012345', 'acepta_contacto': True}, cliente=Client()).status_code
+        with patch('folder.api.cuentas.MAX_REGISTROS_HORA', 3):
+            self.assertEqual([crear(i) for i in range(5)], [201, 201, 201, 429, 429])
 
 
 class DireccionesTest(Base):
